@@ -1158,6 +1158,45 @@ select.bm-select option { background: var(--elevated); color: #fff; }
                                                                                                                                                   </div>
                                                                 </div>
 
+                      <div id="selfPatchModal" style="position:fixed; width:96vw; max-width:520px; max-height:90vh; display:none; flex-direction:column; gap:8px; padding:12px 14px; box-sizing:border-box; border-radius:14px; overflow-y:auto; background:#0f1013; box-shadow:0 20px 50px rgba(0,0,0,0.8);">
+                        <style>
+                          #selfPatchModal .spb { width:auto; padding:3px 8px; height:24px; font-size:9px; font-weight:600; color:#ffffff; background:#161618; border-radius:6px; gap:3px; white-space:nowrap; }
+                          #selfPatchModal .spi { width:100%; box-sizing:border-box; background:rgba(255,255,255,0.08); border:none; color:#ffffff; border-radius:7px; padding:6px 8px; font-size:9.5px; outline:none; font-family:inherit; }
+                          #selfPatchModal .spr { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+                        </style>
+                        <div class="window-header" style="padding-bottom:8px; border-bottom:1px solid rgba(255,255,255,0.08);">
+                          <div class="win-title" style="display:flex; align-items:center; gap:8px;">
+                            <i class="fa-solid fa-flask" style="color:var(--green); font-size:13px;"></i>
+                            <div style="font-size:12px; font-weight:600; color:#fff; line-height:1.2;">Self-Patch Lab</div>
+                          </div>
+                          <button class="panel-close" id="spCloseBtn">✕</button>
+                        </div>
+                        <iframe id="spFrame" sandbox="allow-scripts allow-modals" style="width:100%; height:190px; border:1px solid rgba(255,255,255,0.12); border-radius:8px; background:#000; flex-shrink:0;"></iframe>
+                        <div class="spr">
+                          <input type="text" id="spFileIn" list="spFileList" class="spi" placeholder="Preview file (.html)" style="flex:1; min-width:120px; width:auto;">
+                          <datalist id="spFileList"></datalist>
+                          <button id="spViewBtn" class="btn spb" title="Reload preview"><i class="fa-solid fa-rotate"></i>View</button>
+                        </div>
+                        <div class="spr">
+                          <input type="text" id="spPrefix" class="spi" placeholder="Sync path prefix (optional)" style="flex:1; min-width:120px; width:auto;">
+                          <button id="spSyncBtn" class="btn spb" title="Pull patchable files from GitHub"><i class="fa-solid fa-cloud-arrow-down"></i>Sync</button>
+                          <button id="spWsBtn" class="btn spb" title="Import files from the compiler workspace"><i class="fa-solid fa-folder-open"></i>WS</button>
+                        </div>
+                        <input type="text" id="spIns" class="spi" placeholder="What should change? (add @file to include a file)">
+                        <textarea id="spPatchIn" class="spi" rows="3" placeholder="Paste an AI patch here, or leave empty to apply from clipboard" style="resize:vertical; font-family:'JetBrains Mono',monospace;"></textarea>
+                        <div class="spr">
+                          <button id="spPayloadBtn" class="btn spb" title="Copy prompt + code (long-press not needed; Shift-click forces full)" style="color:var(--purple);"><i class="fa-solid fa-rocket"></i>Payload</button>
+                          <button id="spApplyBtn" class="btn spb" title="Apply patch (box or clipboard)" style="color:var(--green);"><i class="fa-solid fa-bolt"></i>Apply</button>
+                          <button id="spUndoBtn" class="btn spb" title="Undo"><i class="fa-solid fa-arrow-rotate-left"></i></button>
+                          <button id="spRedoBtn" class="btn spb" title="Redo"><i class="fa-solid fa-arrow-rotate-right"></i></button>
+                          <button id="spDiffBtn" class="btn spb" title="Show staged diff" style="color:var(--teal);"><i class="fa-solid fa-eye"></i>Diff</button>
+                          <button id="spLogBtn" class="btn spb" title="Show log"><i class="fa-solid fa-file-lines"></i>Log</button>
+                          <button id="spPushBtn" class="btn spb" title="Push staged files as one commit" style="color:var(--blue);"><i class="fa-solid fa-arrow-up"></i>Push</button>
+                        </div>
+                        <div id="spStatus" style="font-size:8.5px; color:rgba(255,255,255,0.6); font-family:'JetBrains Mono',monospace; word-break:break-word;"></div>
+                        <pre id="spOut" style="display:none; margin:0; max-height:130px; overflow:auto; font-size:9px; line-height:1.4; color:rgba(255,255,255,0.8); background:rgba(0,0,0,0.35); border-radius:7px; padding:6px 8px; white-space:pre-wrap; word-break:break-word;"></pre>
+                      </div>
+
                       <div id="toast"><span id="toastMsg"></span><button id="toastMultiBtn" title="Multi-Project Step 1 with Error" style="color:var(--teal);"><i class="fa-solid fa-layer-group"></i></button><button id="toastCopyBtn" title="Copy Error"><i class="fa-regular fa-copy"></i></button></div>
 
                       <div id="appConfirmModal" style="position:fixed; z-index:1000005 !important; inset:0; background:rgba(0,0,0,0.65); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); display:none; align-items:center; justify-content:center; padding:16px;">
@@ -1703,6 +1742,19 @@ select.bm-select option { background: var(--elevated); color: #fff; }
               </div>
             </div>
 
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:0;">
+                  <i class="fa-solid fa-flask" style="color:#ffffff; font-size:13px; width:16px; text-align:center; flex-shrink:0;"></i>
+                  <div style="display:flex; flex-direction:column; gap:1px; min-width:0;">
+                    <div style="font-size:10.5px; font-weight:600; color:#ffffff;">Self-Patch Lab</div>
+                    <div style="font-size:8px; color:rgba(255,255,255,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Stage AI patches, live preview, push to GitHub</div>
+                  </div>
+                </div>
+                <button id="selfPatchOpenBtn" class="btn" style="width:auto; padding:3px 9px; height:24px; font-size:9px; font-weight:600; color:#ffffff; background:#161618; border-radius:6px;" title="Open Self-Patch Lab"><i class="fa-solid fa-flask" style="margin-right:3px;"></i>Open</button>
+              </div>
+            </div>
+
             <!-- Group 3: Diagnostics & Utilities -->
                         <div style="display:flex; flex-direction:column; gap:6px;">
                           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
@@ -2013,7 +2065,7 @@ function bringModalToFront(modal) {
             var allModals = Array.from(document.querySelectorAll(
                                           '#astPanel, #logPanel, #ghConfigPanel, #commitModal, #newRepoModal, ' +
                                           '#wallpaperModal, #buildModal, #workflowsModal, #fullTreeModal, #bulkModal, ' +
-                                          '#errLogModal, #buildProgressOverlay, #branchModal, #moreModal, #artifactsModal, #liveEditModal'
+                                          '#errLogModal, #buildProgressOverlay, #branchModal, #moreModal, #artifactsModal, #liveEditModal, #selfPatchModal'
                                                                             ));
           allModals.sort(function(a, b) {
       return (parseInt(window.getComputedStyle(a).zIndex) || 30000) - 
@@ -2034,7 +2086,7 @@ function bringModalToFront(modal) {
         var id = el.id;
                 if (id === 'buildProgressOverlay' && window.restoreActiveBuild) window.restoreActiveBuild();
     var sel = '#astPanel, #logPanel, #ghConfigPanel, #commitModal, #newRepoModal, #wallpaperModal, #buildModal, ' +
-              '#workflowsModal, #fullTreeModal, #bulkModal, #errLogModal, #branchModal, #moreModal, #artifactsModal, #liveEditModal';
+              '#workflowsModal, #fullTreeModal, #bulkModal, #errLogModal, #branchModal, #moreModal, #artifactsModal, #liveEditModal, #selfPatchModal';
     var anyOpen = Array.from(document.querySelectorAll(sel)).some(function(m) {
       return m !== el && (m.classList.contains('open') || (m.style.display && m.style.display !== 'none'));
     });
@@ -5149,7 +5201,7 @@ function closeTopmostModal() {
       var modalSelectors = [
                   '#astPanel', '#logPanel', '#ghConfigPanel', '#commitModal', '#newRepoModal',
                   '#wallpaperModal', '#buildModal', '#workflowsModal', '#fullTreeModal', '#bulkModal',
-                  '#errLogModal', '#buildProgressOverlay', '#branchModal', '#moreModal', '#artifactsModal', '#liveEditModal'
+                  '#errLogModal', '#buildProgressOverlay', '#branchModal', '#moreModal', '#artifactsModal', '#liveEditModal', '#selfPatchModal'
                     ];
   var openModals = Array.from(document.querySelectorAll(modalSelectors.join(', '))).filter(function(m) {
     return m.classList.contains('open') || (m.style.display !== 'none' && window.getComputedStyle(m).display !== 'none');
@@ -13627,6 +13679,563 @@ document.getElementById('menu-backdrop').classList.remove('open');
 sourceContent = '';
 fileName = 'ready';
 render('', false); 
+// ═══ Self-Patch Lab (port of the SelfPatch app: staged patches, preview, GitHub push) ═══
+try { (function() {
+  var SP = { ws: {}, base: {}, undo: [], redo: [], logs: [], jsErrors: [], busy: false };
+  var SP_TEXT_RE = /\.(kt|java|xml|kts|gradle|properties|json|yml|yaml|html?|js|css|txt|md|ts|tsx|jsx|vue|py|php|rb)$/i;
+  var SP_PROT_RE = /(^|\/)(\.git|node_modules|\.gradle|build)\//;
+  var SP_DELETE = '===DELETE===';
+  var SP_BIG = 45000;
+
+  function spEl(id) { return document.getElementById(id); }
+  function nl(s) { return String(s == null ? '' : s).replace(/\r\n/g, '\n').replace(/\r/g, '\n'); }
+  function spLog(kind, msg) {
+    SP.logs.push(new Date().toLocaleTimeString() + ' ' + kind + ' ' + String(msg).slice(0, 400));
+    if (SP.logs.length > 200) SP.logs.shift();
+  }
+  function spOut(t) {
+    var o = spEl('spOut');
+    if (!o) return;
+    o.textContent = t || '';
+    o.style.display = t ? 'block' : 'none';
+  }
+  function spClone(o) { var c = {}; Object.keys(o).forEach(function(k) { c[k] = o[k]; }); return c; }
+  function spSafe(p) {
+    var r = String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').trim();
+    if (!r || r.split('/').some(function(s) { return s === '..' || s === ''; })) return '';
+    return r;
+  }
+  function spTrimEdges(s) { return s.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, ''); }
+  function spDirty() {
+    var keys = Object.keys(SP.ws).concat(Object.keys(SP.base)).filter(function(k, i, a) { return a.indexOf(k) === i; }).sort();
+    return keys.filter(function(k) { return SP.ws[k] !== SP.base[k]; });
+  }
+  function spSetDis(id, dis) {
+    var b = spEl(id);
+    if (b) { b.disabled = !!dis; }
+  }
+  function spUi() {
+    var keys = Object.keys(SP.ws).sort();
+    var d = spDirty();
+    var st = spEl('spStatus');
+    if (st) st.textContent = (ghRepo || 'NO REPO') + '@' + (ghBranch || 'main') + ' | ' + keys.length + ' files | staged ' + d.length + ' | undo ' + SP.undo.length + (SP.busy ? ' | BUSY' : '');
+    var dl = spEl('spFileList');
+    if (dl) {
+      dl.innerHTML = '';
+      keys.filter(function(k) { return /\.html?$/i.test(k); }).forEach(function(k) {
+        var o = document.createElement('option');
+        o.value = k;
+        dl.appendChild(o);
+      });
+    }
+    spSetDis('spUndoBtn', !SP.undo.length || SP.busy);
+    spSetDis('spRedoBtn', !SP.redo.length || SP.busy);
+    spSetDis('spSyncBtn', SP.busy);
+    spSetDis('spPushBtn', SP.busy);
+    var pb = spEl('spPushBtn');
+    if (pb) {
+      pb.innerHTML = '<i class="fa-solid fa-arrow-up"></i>Push' + (d.length ? ' (' + d.length + ')' : '');
+      pb.style.color = d.length ? 'var(--amber)' : 'var(--blue)';
+    }
+  }
+
+  // ---- preview (sandboxed iframe + NativeBridge shim) ----
+  function spShim() {
+    var dirty = spDirty();
+    var st = JSON.stringify({ versionName: 'web', versionCode: 0, previewSource: 'COMPILER', accessibilityRunning: false, eventCount: 0, dirtyCount: dirty.length, dirtyFiles: dirty });
+    var lit = JSON.stringify(st).replace(/<\//g, '<\\/');
+    return '<scr' + 'ipt>(function(){var P=function(o){try{parent.postMessage(o,"*")}catch(e){}};' +
+      'window.NativeBridge={getStatusJson:function(){return ' + lit + ';},getRecentEventsJson:function(){return "[]";},' +
+      'performGlobalAction:function(){return false;},openApp:function(){return false;},' +
+      'vibrate:function(ms){try{navigator.vibrate&&navigator.vibrate(ms)}catch(e){}},' +
+      'showOverlayBadge:function(){},hideOverlayBadge:function(){},' +
+      'copyText:function(s){try{navigator.clipboard.writeText(s)}catch(e){}},readClipboard:function(){return "";},' +
+      'toast:function(t,m,k){P({__spToast:[t,m,k]})}};' +
+      'window.onerror=function(m,s,l){P({__spErr:m+" (line "+l+")"});return true;};' +
+      'window.addEventListener("unhandledrejection",function(e){P({__spErr:"Promise rejection: "+(e.reason&&e.reason.message||e.reason)})});' +
+      '})();</scr' + 'ipt>';
+  }
+  function spPreview() {
+    var fr = spEl('spFrame');
+    var inp = spEl('spFileIn');
+    if (!fr || !inp) return;
+    var f = inp.value.trim();
+    if (!f || SP.ws[f] === undefined) {
+      var htmls = Object.keys(SP.ws).filter(function(k) { return /\.html?$/i.test(k); }).sort();
+      f = htmls.indexOf('index.html') !== -1 ? 'index.html' : (htmls[0] || '');
+      inp.value = f;
+    }
+    if (!f) {
+      fr.srcdoc = '<body style="background:#000;color:#aaa;font:12px monospace;padding:10px">No HTML file loaded. Tap Sync or WS.</body>';
+      return;
+    }
+    SP.jsErrors = [];
+    var src = SP.ws[f];
+    var shim = spShim();
+    fr.srcdoc = /<head[^>]*>/i.test(src) ? src.replace(/<head([^>]*)>/i, function(m) { return m + shim; }) : shim + src;
+  }
+  window.addEventListener('message', function(e) {
+    var fr = spEl('spFrame');
+    if (!fr || e.source !== fr.contentWindow || !e.data) return;
+    if (e.data.__spErr) {
+      SP.jsErrors.push(String(e.data.__spErr));
+      if (SP.jsErrors.length > 10) SP.jsErrors.shift();
+      spLog('JS_ERR', e.data.__spErr);
+      toast('Preview JS error: ' + e.data.__spErr, 'err', 4000);
+    } else if (e.data.__spToast) {
+      var t = e.data.__spToast;
+      toast(String(t[0]) + ': ' + String(t[1]), t[2] === 'err' ? 'err' : (t[2] === 'warn' ? 'warn' : 'ok'), 2000);
+    }
+  });
+
+  // ---- patch parsing ----
+  function spParse(text) {
+    var norm = nl(text);
+    if (typeof normaliseSplitTokens === 'function') norm = normaliseSplitTokens(norm);
+    var fences = [], cur = null, tick = '\x60\x60\x60';
+    norm.split('\n').forEach(function(ln) {
+      var t = ln.trim();
+      if (cur === null) { if (t.indexOf(tick) === 0) cur = []; }
+      else if (t === tick) { fences.push(cur.join('\n')); cur = null; }
+      else cur.push(ln);
+    });
+    if (cur && cur.length) fences.push(cur.join('\n'));
+    fences = fences.filter(function(f) { return f.indexOf(SPLIT_TOKEN) !== -1; });
+    var body = fences.length ? fences.join('\n' + BLOCK_TOKEN + '\n') : norm;
+    var hdr = /^\s*(?:={2,}\s*FILE:\s*(.+?)\s*={2,}|\/\/\s*FILE:\s*(.+?))\s*$/i;
+    var blocks = [], file = '', oldL = [], newL = [], hasSplit = false, active = false, err = '';
+    function open(f) { active = true; file = f; oldL = []; newL = []; hasSplit = false; err = ''; }
+    function flush() {
+      if (!active) return;
+      var o = spTrimEdges(oldL.join('\n')), n = spTrimEdges(newL.join('\n'));
+      if (err) blocks.push({ file: file, oldCode: o, newCode: n, error: err });
+      else if (hasSplit) blocks.push({ file: file, oldCode: o, newCode: n });
+      else if (o.trim()) blocks.push({ file: file, oldCode: o, newCode: '', error: 'block has no split line' });
+      active = false;
+    }
+    body.split('\n').forEach(function(ln) {
+      var t = ln.trim();
+      if (t === BLOCK_TOKEN) { flush(); return; }
+      var m = hdr.exec(ln);
+      if (m) { flush(); open(String(m[1] || m[2]).replace(/\\/g, '/').replace(/^\.\//, '')); return; }
+      if (t === SPLIT_TOKEN) {
+        if (!active) open('');
+        if (hasSplit) { err = 'duplicate split line without a block separator'; return; }
+        hasSplit = true;
+        return;
+      }
+      if (!active) { if (!t) return; open(''); }
+      if (hasSplit) newL.push(ln); else oldL.push(ln);
+    });
+    flush();
+    return blocks;
+  }
+
+  // ---- find & replace (exact, then whitespace-insensitive line match) ----
+  function spReplace(text, old, neu) {
+    var cnt = 0, pos = 0, idx = -1;
+    while ((pos = text.indexOf(old, pos)) !== -1) { if (cnt === 0) idx = pos; cnt++; pos++; }
+    if (cnt === 1) return { ok: true, text: text.slice(0, idx) + neu + text.slice(idx + old.length) };
+    if (cnt > 1) return { ok: false, msg: 'OLD appears ' + cnt + ' times. Add more context.' };
+    var oL = old.split('\n'), tL = text.split('\n');
+    var norm = function(s) { return s.replace(/\s+/g, ' ').trim(); };
+    var oS = oL.map(norm).filter(Boolean);
+    if (!oS.length) return { ok: false, msg: 'OLD is empty.' };
+    var tN = tL.map(norm);
+    var nb = [];
+    tN.forEach(function(s, i) { if (s) nb.push(i); });
+    var hits = [];
+    for (var s = 0; s + oS.length <= nb.length; s++) {
+      var same = true;
+      for (var k = 0; k < oS.length; k++) { if (tN[nb[s + k]] !== oS[k]) { same = false; break; } }
+      if (same) hits.push(s);
+    }
+    if (hits.length > 1) return { ok: false, msg: 'OLD is ambiguous (ignoring spaces). Add more context.' };
+    if (hits.length === 1) {
+      if (oS.length < 3 && oS.join('').length < 40) return { ok: false, msg: 'Low-confidence match. Add more exact context.' };
+      var a = nb[hits[0]], z = nb[hits[0] + oS.length - 1];
+      var nlines = neu.split('\n');
+      var fi = (tL[a].match(/^[ \t]*/) || [''])[0];
+      var firstOld = oL.filter(function(l) { return l.trim(); })[0] || '';
+      var oi = (firstOld.match(/^[ \t]*/) || [''])[0];
+      if (fi !== oi) {
+        if (fi.indexOf(oi) === 0) {
+          var add = fi.slice(oi.length);
+          nlines = nlines.map(function(l) { return l.trim() ? add + l : l; });
+        } else if (oi.indexOf(fi) === 0) {
+          var cut = oi.slice(fi.length);
+          nlines = nlines.map(function(l) { return l.indexOf(cut) === 0 ? l.slice(cut.length) : l; });
+        }
+      }
+      return { ok: true, text: tL.slice(0, a).concat(nlines, tL.slice(z + 1)).join('\n') };
+    }
+    return { ok: false, msg: 'OLD not found. Copy it exactly from the code.' };
+  }
+
+  function spApply(text) {
+    if (SP.busy) return false;
+    var fail = function(msg) {
+      spLog('REJECT', msg);
+      spOut('PATCH REJECTED - nothing changed\n' + msg);
+      toast('❌ ' + msg + '\nNothing was changed.', 'err', 6500);
+      return false;
+    };
+    if (!Object.keys(SP.ws).length) { toast('Workspace empty. Tap Sync or WS first.', 'warn', 4000); return false; }
+    var blocks = spParse(text);
+    if (!blocks.length) { toast('No valid patch found. Expected a FILE header, OLD, split line, NEW.', 'err', 5000); return false; }
+    var work = spClone(SP.ws);
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i], num = i + 1;
+      if (b.error) return fail('Block ' + num + ': ' + b.error);
+      var o = nl(b.oldCode), n = nl(b.newCode);
+      var f = b.file ? spSafe(b.file) : '';
+      if (b.file && (!f || SP_PROT_RE.test(f))) return fail('Block ' + num + ': invalid or protected path "' + b.file + '".');
+      if (o.trim() && o === n) return fail('Block ' + num + ': no-op block (NEW equals OLD).');
+      if (n.split('\n').some(function(l) { return l.length > 3000; })) return fail('Block ' + num + ': line longer than 3000 characters.');
+      if (!o.trim()) {
+        if (!f) return fail('Block ' + num + ': a new file or delete needs a FILE header.');
+        if (n.trim() === SP_DELETE) {
+          if (work[f] === undefined) return fail('Block ' + num + ': cannot delete ' + f + ' (not found).');
+          delete work[f];
+        } else {
+          if (work[f] !== undefined) return fail('Block ' + num + ': ' + f + ' already exists. Provide OLD code to edit.');
+          if (!n.trim()) return fail('Block ' + num + ': new file ' + f + ' is empty.');
+          work[f] = n.replace(/\n+$/, '') + '\n';
+        }
+        continue;
+      }
+      if (!f) {
+        var cands = Object.keys(work).filter(function(k) { return spReplace(work[k], o, n).ok; });
+        if (cands.length === 1) f = cands[0];
+        else return fail(cands.length > 1 ? 'Block ' + num + ': OLD matches several files (' + cands.slice(0, 4).join(', ') + '). Add a FILE header.' : 'Block ' + num + ': OLD not found in any file.');
+      }
+      if (work[f] === undefined) return fail('Block ' + num + ': file not found: ' + f);
+      var r = spReplace(work[f], o, n);
+      if (!r.ok) return fail('Block ' + num + ' (' + f + '): ' + r.msg);
+      work[f] = r.text;
+    }
+    var allKeys = Object.keys(work).concat(Object.keys(SP.ws)).filter(function(k, ix, a) { return a.indexOf(k) === ix; });
+    var changed = allKeys.filter(function(k) { return work[k] !== SP.ws[k]; });
+    if (!changed.length) { toast('No changes (NEW equals OLD).', 'warn', 3000); return false; }
+    for (var c = 0; c < changed.length; c++) {
+      var cf = changed[c];
+      if (work[cf] !== undefined && SP.ws[cf] !== undefined && /\.html?$/i.test(cf)) {
+        try {
+          var h = verifySyntaxHealth(SP.ws[cf], work[cf]);
+          if (h && !h.ok) return fail('Syntax guard: ' + cf + ' - ' + h.reason);
+        } catch (e) {}
+      }
+    }
+    var before = {}, after = {};
+    changed.forEach(function(k) {
+      before[k] = SP.ws[k] === undefined ? null : SP.ws[k];
+      after[k] = work[k] === undefined ? null : work[k];
+    });
+    var label = changed.map(function(k) { return k.split('/').pop(); }).join(' | ');
+    SP.undo.push({ label: label, before: before, after: after });
+    if (SP.undo.length > 15) SP.undo.shift();
+    SP.redo = [];
+    SP.ws = work;
+    spLog('PATCH', 'STAGED (' + blocks.length + ' block): ' + label);
+    spOut('STAGED: ' + label + '\nTap Diff to review, Undo to revert, Push when ready.');
+    toast('✓ Staged ' + blocks.length + ' patch(es): ' + label, 'ok', 3500);
+    spUi();
+    spPreview();
+    return true;
+  }
+
+  function spStep(undo) {
+    var from = undo ? SP.undo : SP.redo, to = undo ? SP.redo : SP.undo;
+    if (!from.length) return;
+    var e = from.pop();
+    var map = undo ? e.before : e.after;
+    Object.keys(map).forEach(function(k) {
+      if (map[k] === null) delete SP.ws[k]; else SP.ws[k] = map[k];
+    });
+    to.push(e);
+    spLog(undo ? 'UNDO' : 'REDO', e.label);
+    toast((undo ? 'Undone: ' : 'Redone: ') + e.label, 'ok', 2000);
+    spUi();
+    spPreview();
+  }
+
+  function spDiffText() {
+    var d = spDirty();
+    if (!d.length) return 'No staged changes.';
+    var out = [];
+    d.forEach(function(f) {
+      var o = SP.base[f], n = SP.ws[f];
+      out.push('==== ' + f + ' ====');
+      if (o === undefined) out.push('  [NEW FILE] ' + n.split('\n').length + ' lines');
+      else if (n === undefined) out.push('  [DELETED FILE]');
+      else {
+        var oL = o.split('\n'), nL = n.split('\n');
+        var p = 0;
+        while (p < oL.length && p < nL.length && oL[p] === nL[p]) p++;
+        var s = 0;
+        while (s < oL.length - p && s < nL.length - p && oL[oL.length - 1 - s] === nL[nL.length - 1 - s]) s++;
+        var rem = oL.slice(p, oL.length - s), add = nL.slice(p, nL.length - s);
+        out.push('  Near line ' + (p + 1) + ' (-' + rem.length + ' / +' + add.length + ')');
+        rem.slice(0, 12).forEach(function(l) { out.push('  - ' + l); });
+        if (rem.length > 12) out.push('  ... (' + (rem.length - 12) + ' more removed)');
+        add.slice(0, 16).forEach(function(l) { out.push('  + ' + l); });
+        if (add.length > 16) out.push('  ... (' + (add.length - 16) + ' more added)');
+      }
+      out.push('');
+    });
+    return out.join('\n').trim();
+  }
+
+  // ---- GitHub ----
+  async function spApi(method, path, body) {
+    var headers = { Authorization: 'token ' + ghToken, Accept: 'application/vnd.github.v3+json' };
+    if (body) headers['Content-Type'] = 'application/json';
+    var res = await fetch('https://api.github.com/repos/' + ghRepo + path, {
+      method: method, cache: 'no-store', headers: headers, body: body ? JSON.stringify(body) : undefined
+    });
+    if (!res.ok) throw new Error(method + ' ' + path + ' -> HTTP ' + res.status + ': ' + (await res.text()).slice(0, 160));
+    return res.json();
+  }
+  async function spPool(items, n, fn) {
+    var i = 0, workers = [];
+    for (var w = 0; w < Math.min(n, items.length); w++) {
+      workers.push((async function() {
+        while (i < items.length) { var cur = items[i++]; await fn(cur); }
+      })());
+    }
+    await Promise.all(workers);
+  }
+
+  async function spSync() {
+    if (SP.busy) return;
+    if (!ghToken || !ghRepo) { toast('❌ Configure GitHub settings and select a repo first.', 'warn'); return; }
+    var staged = spDirty().length;
+    if (staged && window.inAppConfirm) {
+      var okc = await window.inAppConfirm('Discard ' + staged + ' staged file(s) and re-sync from GitHub?', 'Sync Self-Patch');
+      if (!okc) return;
+    }
+    SP.busy = true;
+    spUi();
+    showProgress(10);
+    try {
+      var br = ghBranch || 'main';
+      spOut('Reading repo tree (' + ghRepo + '@' + br + ')...');
+      var ref = await spApi('GET', '/git/ref/heads/' + br);
+      var commit = await spApi('GET', '/git/commits/' + ref.object.sha);
+      var tree = await spApi('GET', '/git/trees/' + commit.tree.sha + '?recursive=1');
+      var pre = (spEl('spPrefix').value || '').trim().replace(/^\/+/, '');
+      var all = (tree.tree || []).filter(function(t) {
+        return t.type === 'blob' && SP_TEXT_RE.test(t.path) && !SP_PROT_RE.test(t.path) && (t.size || 0) <= 400000 && (!pre || t.path.indexOf(pre) === 0);
+      });
+      var targets = all.slice(0, 250);
+      if (!targets.length) throw new Error('No patchable text files found' + (pre ? ' under "' + pre + '"' : '') + '.');
+      var pulled = {}, done = 0;
+      await spPool(targets, 5, async function(t) {
+        var r = await fetch('https://api.github.com/repos/' + ghRepo + '/git/blobs/' + t.sha, {
+          cache: 'no-store', headers: { Authorization: 'token ' + ghToken, Accept: 'application/vnd.github.v3.raw' }
+        });
+        if (!r.ok) throw new Error('Blob ' + t.path + ' -> HTTP ' + r.status);
+        pulled[t.path] = nl(await r.text());
+        done++;
+        showProgress(10 + Math.round((done / targets.length) * 80));
+        spOut('Pulling ' + done + '/' + targets.length + ': ' + t.path.split('/').pop());
+      });
+      SP.ws = pulled;
+      SP.base = spClone(pulled);
+      SP.undo = [];
+      SP.redo = [];
+      SP.jsErrors = [];
+      var msg = 'Synced ' + targets.length + ' file(s) from ' + ghRepo + '@' + br + (all.length > 250 ? ' (capped at 250; use a path prefix)' : '');
+      spLog('SYNC', msg);
+      spOut(msg);
+      toast('✅ ' + msg, 'ok', 3500);
+    } catch (e) {
+      spLog('SYNC_ERR', e.message);
+      spOut('SYNC FAILED: ' + e.message);
+      toast('❌ Sync failed: ' + e.message, 'err', 5000);
+    }
+    SP.busy = false;
+    hideProgress();
+    spUi();
+    spPreview();
+  }
+
+  function spLoadWs() {
+    try { syncEditorToSource(); } catch (e) {}
+    var wf = window.workspaceFiles || {};
+    var map = {};
+    Object.keys(wf).forEach(function(p) {
+      if (wf[p] && typeof wf[p].content === 'string' && SP_TEXT_RE.test(p) && !SP_PROT_RE.test(p)) map[p] = nl(wf[p].content);
+    });
+    if (ghFilePath && sourceContent && SP_TEXT_RE.test(ghFilePath)) map[ghFilePath] = nl(sourceContent);
+    var n = Object.keys(map).length;
+    if (!n) { toast('Compiler workspace is empty. Open a repo file or use Sync.', 'warn', 4000); return; }
+    SP.ws = map;
+    SP.base = spClone(map);
+    SP.undo = [];
+    SP.redo = [];
+    spLog('WS', 'Imported ' + n + ' file(s) from compiler workspace');
+    spOut('Imported ' + n + ' file(s) from the compiler workspace.');
+    toast('✅ Imported ' + n + ' file(s)', 'ok', 2500);
+    spUi();
+    spPreview();
+  }
+
+  async function spPush() {
+    if (SP.busy) return;
+    var dirty = spDirty();
+    if (!dirty.length) { toast('Nothing staged. Apply a patch first.', 'warn', 3000); return; }
+    if (!ghToken || !ghRepo) { toast('❌ Configure GitHub settings and select a repo first.', 'warn'); return; }
+    var br = ghBranch || 'main';
+    var msg = 'SelfPatch: ' + dirty.slice(0, 4).map(function(f) { return f.split('/').pop(); }).join(', ') + (dirty.length > 4 ? ' +' + (dirty.length - 4) + ' more' : '');
+    if (window.inAppConfirm) {
+      var okc = await window.inAppConfirm('Push ' + dirty.length + ' file(s) to ' + ghRepo + '@' + br + ' in one commit?\n\n' + dirty.slice(0, 12).join('\n'), 'Push Self-Patch');
+      if (!okc) return;
+    }
+    SP.busy = true;
+    spUi();
+    showProgress(25);
+    try {
+      var ref = await spApi('GET', '/git/ref/heads/' + br);
+      var commit = await spApi('GET', '/git/commits/' + ref.object.sha);
+      var entries = dirty.map(function(f) {
+        var e = { path: f, mode: '100644', type: 'blob' };
+        if (SP.ws[f] === undefined) e.sha = null; else e.content = SP.ws[f];
+        return e;
+      });
+      showProgress(55);
+      var nt = await spApi('POST', '/git/trees', { base_tree: commit.tree.sha, tree: entries });
+      var nc = await spApi('POST', '/git/commits', { message: msg, tree: nt.sha, parents: [ref.object.sha] });
+      await spApi('PATCH', '/git/refs/heads/' + br, { sha: nc.sha });
+      dirty.forEach(function(f) {
+        if (SP.ws[f] === undefined) delete SP.base[f]; else SP.base[f] = SP.ws[f];
+      });
+      // keep the compiler editor in sync for untouched open files
+      try {
+        var wf = window.workspaceFiles || {};
+        dirty.forEach(function(f) {
+          if (SP.ws[f] !== undefined && wf[f] && !wf[f].modified) {
+            wf[f].content = SP.ws[f];
+            wf[f].sha = '';
+            if (f === ghFilePath) {
+              sourceContent = SP.ws[f];
+              lastSavedContent = SP.ws[f];
+              $codeView.value = SP.ws[f];
+              render(sourceContent, false);
+            }
+          }
+        });
+      } catch (e2) {}
+      spLog('PUSH', 'Pushed ' + String(nc.sha).slice(0, 7) + ': ' + msg);
+      spOut('PUSHED ' + dirty.length + ' file(s) in commit ' + String(nc.sha).slice(0, 7) + '.\nUse the Action modal to build.');
+      toast('✅ Pushed ' + dirty.length + ' file(s) to GitHub!', 'ok', 4000);
+    } catch (e) {
+      spLog('PUSH_ERR', e.message);
+      spOut('PUSH FAILED: ' + e.message);
+      toast('❌ Push failed: ' + e.message, 'err', 6000);
+    }
+    SP.busy = false;
+    hideProgress();
+    spUi();
+  }
+
+  // ---- payload for the AI ----
+  function spPrompt() {
+    return [
+      '[Give me the result as Find-and-Replace blocks for a multi-file project.',
+      'FORMAT: the WHOLE patch goes in ONE fenced code block. Each block starts with a FILE header line, then OLD code copied exactly from the code shown (unique in that file, with 6-8 lines of unchanged context), then a line containing only ' + SPLIT_TOKEN + ', then NEW code. Separate blocks with a line containing only ' + BLOCK_TOKEN + '. Every block needs its own header:',
+      '==== FILE: path/to/file ====',
+      'New file: put its path in the header, leave OLD empty and write the whole file after the ' + SPLIT_TOKEN + ' line. Delete a file: empty OLD and the single line ' + SP_DELETE + ' after the split line.',
+      'Never emit a block where NEW equals OLD. Never put a line longer than 3000 characters in a patch. Keep every bracket balanced and keep the existing indentation style.',
+      'OUTPUT RULE: reply with exactly ONE fenced code block containing only headers, OLD code, split lines, NEW code and block lines, preceded by at most one plain sentence. If a needed file is not shown, reply with ONLY the @names of the files you need and NO patch.]'
+    ].join('\n') + '\n';
+  }
+  function spCopyText(text) {
+    var done = function() { toast('Copied (' + Math.round(text.length / 1000) + 'k chars)', 'ok', 2500); };
+    var fallback = function() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed', 'err'); }
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+  function spPayload(forceFull) {
+    var keys = Object.keys(SP.ws).sort();
+    if (!keys.length) { toast('Workspace empty. Tap Sync or WS first.', 'warn', 4000); return; }
+    var ins = (spEl('spIns').value || '').trim();
+    var tagRe = /@[\w$.\-\/]+/g;
+    var tags = (ins.match(tagRe) || []).map(function(t) { return t.slice(1).toLowerCase(); });
+    var req = ins.replace(tagRe, ' ').replace(/\s+/g, ' ').trim();
+    var picked = tags.length ? keys.filter(function(k) {
+      var b = k.split('/').pop().toLowerCase();
+      var stem = b.replace(/\.[^.]+$/, '');
+      return tags.some(function(t) { return t === k.toLowerCase() || t === b || t === stem; });
+    }) : [];
+    var total = keys.reduce(function(a, k) { return a + SP.ws[k].length; }, 0);
+    var parts = [];
+    if (!picked.length && total > SP_BIG && !forceFull) {
+      parts.push('INDEX MODE: the code is NOT included, only a list of files. Read the request, then reply with ONLY the @names of the files you need to see (for example @index.html @app.js), nothing else and NO patch.');
+      if (req) parts.push('User Instruction: ' + req);
+      parts.push('FILES:\n' + keys.map(function(k) { return '@' + k.split('/').pop() + '  ' + k + ' (' + (Math.round(SP.ws[k].length / 100) / 10) + 'k chars)'; }).join('\n'));
+    } else {
+      var use = picked.length ? picked : keys;
+      parts.push(spPrompt());
+      if (req) parts.push('User Instruction: ' + req);
+      parts.push(use.map(function(k) { return '==== FILE: ' + k + ' ====\n' + SP.ws[k]; }).join('\n\n'));
+      if (use.length < keys.length) parts.push('OTHER FILES (not shown):\n' + keys.filter(function(k) { return use.indexOf(k) === -1; }).join('\n') + '\nIf you need another file, reply with ONLY its @name and NO patch.');
+    }
+    if (SP.jsErrors.length) parts.push('RUNTIME ERRORS IN LIVE PREVIEW:\n' + SP.jsErrors.slice(-5).map(function(e) { return '- ' + e; }).join('\n'));
+    spCopyText(parts.join('\n\n'));
+    spOut(picked.length ? 'Copied payload for: ' + picked.join(', ') : (total > SP_BIG && !forceFull ? 'Copied INDEX. Paste the AI reply (@names) into the instruction box and tap Payload again.' : 'Copied full payload.'));
+  }
+
+  // ---- wiring ----
+  function on(id, fn) { var e = spEl(id); if (e) e.addEventListener('click', fn); }
+  on('selfPatchOpenBtn', function() {
+    var cb = spEl('moreCloseBtn');
+    if (cb) cb.click();
+    var modal = spEl('selfPatchModal');
+    if (!modal) return;
+    centerModal(modal);
+    bringModalToFront(modal);
+    spUi();
+    spPreview();
+  });
+  on('spCloseBtn', function() {
+    var m = spEl('selfPatchModal');
+    m.classList.remove('open');
+    m.style.display = 'none';
+    closeTopmostModal();
+  });
+  on('spViewBtn', function() { spPreview(); });
+  on('spSyncBtn', function() { spSync(); });
+  on('spWsBtn', function() { spLoadWs(); });
+  on('spPayloadBtn', function(e) { spPayload(!!(e && e.shiftKey)); });
+  on('spUndoBtn', function() { spStep(true); });
+  on('spRedoBtn', function() { spStep(false); });
+  on('spDiffBtn', function() { spOut(spDiffText()); });
+  on('spLogBtn', function() { spOut(SP.logs.slice(-40).join('\n') || '(log empty)'); });
+  on('spPushBtn', function() { spPush(); });
+  on('spApplyBtn', async function() {
+    var ta = spEl('spPatchIn');
+    var text = ta ? ta.value : '';
+    if (!text.trim()) {
+      try {
+        if (window.AndroidClipboard && typeof window.AndroidClipboard.read === 'function') text = window.AndroidClipboard.read();
+        else if (navigator.clipboard && navigator.clipboard.readText) text = await navigator.clipboard.readText();
+      } catch (e) { toast('Could not read clipboard: ' + e.message, 'err', 5000); return; }
+    }
+    if (!text || !text.trim()) { toast('Nothing to apply. Copy an AI patch or paste it in the box.', 'warn', 4000); return; }
+    if (spApply(text) && ta) ta.value = '';
+  });
+  spUi();
+})(); } catch (spInitErr) { console.error('Self-Patch init failed:', spInitErr); }
+
 addLog('info', 'AI Compile PRO Sovereign IDE ready.');
 try { if (window.restoreActiveBuild && !window._bpRestored) window.restoreActiveBuild(); } catch (e) {}
 if (window.bootDone) window.bootDone();
