@@ -1,4 +1,4 @@
-const CACHE_NAME = 'app-cache-v3-1791352568892';
+const CACHE_NAME = 'app-cache-v4-1791352568893';
 const ASSETS = ['./', './index.html', './manifest.json', './build-icon.png'];
 
 self.addEventListener('install', e => {
@@ -13,10 +13,18 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  try {
+    const reqUrl = new URL(e.request.url);
+    if (reqUrl.origin !== self.location.origin) return;
+  } catch (err) {
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(res => {
-      const clone = res.clone();
-      caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
+      if (res && res.ok) {
+        const clone = res.clone();
+        caches.open(CACHE_NAME).then(c => c.put(e.request, clone)).catch(() => {});
+      }
       return res;
     }).catch(() => caches.match(e.request).then(cached => cached || caches.match('./index.html')))
   );

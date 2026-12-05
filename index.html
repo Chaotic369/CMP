@@ -2422,8 +2422,9 @@ window.ensureWsRepo = function() {
 window.stashCurrentRepoWork = function() {
     window.ensureWsRepo();
     try { syncEditorToSource(); } catch (e) {}
-    if (sourceContent && ghFilePath && sourceContent !== lastSavedContent) {
-        window.workspaceFiles[ghFilePath] = { content: sourceContent, modified: true };
+    if (sourceContent && ghFilePath && sourceContent.replace(/\r\n/g, '\n') !== (lastSavedContent || '').replace(/\r\n/g, '\n')) {
+        var prev = window.workspaceFiles[ghFilePath] || {};
+        window.workspaceFiles[ghFilePath] = { content: sourceContent, modified: true, sha: prev.sha || '' };
     }
 };
 window.resetEditorForRepoSwitch = function() {
@@ -2467,14 +2468,18 @@ window.switchRepo = function(r) {
     document.querySelectorAll('#repoTabsContainer .repo-item').forEach(el => el.classList.remove('active'));
     
     setTimeout(() => {
-            window.stashCurrentRepoWork();
-            ghRepo = r;
-            window.resetEditorForRepoSwitch();
-        currentDirectory = '';
-        ghSaveConfig();
-        renderRepoTabs();
-        updateRepoSidebar();
-        fetchFileTree(true, false);
+                window.stashCurrentRepoWork();
+                ghRepo = r;
+                window._repoBranches = window._repoBranches || {};
+                ghBranch = window._repoBranches[r] || '';
+                if (window._treeCache) delete window._treeCache[r];
+                window._treePending = { add: {}, del: {} };
+                window.resetEditorForRepoSwitch();
+            currentDirectory = '';
+            ghSaveConfig();
+            renderRepoTabs();
+            updateRepoSidebar();
+            fetchFileTree(true, false);
         
         if (window.innerWidth < 768 && !document.getElementById('app-menu').classList.contains('open')) {
             toggleMenu();
@@ -2687,8 +2692,8 @@ window.renderBookmarks = function() {
                 if (!ghToken) return;
                 showProgress(30);
                 try {
-                    let getRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${path}?ref=${ghBranch}`, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
-                    if (!getRes.ok) throw new Error('Failed to fetch file');
+                                    let getRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${path}?ref=${encodeURIComponent(ghBranch)}&_ts=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
+                                    if (!getRes.ok) throw new Error('Failed to fetch file');
                     let fileData = await getRes.json();
                     const binaryString = atob(fileData.content.replace(/\s/g, ''));
                     const len = binaryString.length;
@@ -2794,26 +2799,40 @@ window.renderBookmarks = function() {
             showProgress(10 + ((i+1)/pathsToLoad.length)*80);
             let path = pathsToLoad[i];
         
-            if (window.workspaceFiles[path] && !window.workspaceFiles[path].modified) continue;
+            if (window.workspaceFiles[path] && window.workspaceFiles[path].modified) continue;
 
-            try {
-                let getRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${path}?ref=${ghBranch}`, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
-                if (!getRes.ok) throw new Error('Fetch failed');
-                let fileData = await getRes.json();
+                        try {
+                            let getRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${path}?ref=${encodeURIComponent(ghBranch)}&_ts=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
+                            if (!getRes.ok) throw new Error('Fetch failed');
+                            let fileData = await getRes.json();
+                            let textContent = '';
+                            if (fileData.content === undefined && (fileData.sha || fileData.download_url)) {
+                                let rawRes = null;
+                                if (fileData.sha) {
+                                    rawRes = await fetch(`https://api.github.com/repos/${ghRepo}/git/blobs/${fileData.sha}?_ts=${Date.now()}`, {
+                                        cache: 'no-store',
+                                        headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3.raw' }
+                                    });
+                                }
+                                if ((!rawRes || !rawRes.ok) && fileData.download_url) {
+                                    let rawUrl = fileData.download_url + (fileData.download_url.includes('?') ? '&' : '?') + '_ts=' + Date.now();
+                                    rawRes = await fetch(rawUrl, { cache: 'no-store' });
+                                }
+                                if (!rawRes || !rawRes.ok) throw new Error('Raw fetch failed');
+                                textContent = await rawRes.text();
+                            } else {
+                                const binaryString = atob((fileData.content || '').replace(/\s/g, ''));
+                                const len = binaryString.length;
+                                const bytes = new Uint8Array(len);
+                                for (let j = 0; j < len; j++) bytes[j] = binaryString.charCodeAt(j);
+                                textContent = new TextDecoder('utf-8').decode(bytes);
+                            }
             
-                const binaryString = atob(fileData.content.replace(/\s/g, ''));
-                const len = binaryString.length;
-                const bytes = new Uint8Array(len);
-                for (let j = 0; j < len; j++) bytes[j] = binaryString.charCodeAt(j);
-                let textContent = new TextDecoder('utf-8').decode(bytes);
-            
-                if (!window.workspaceFiles[path]) {
-                    window.workspaceFiles[path] = { content: textContent, modified: false };
-                } else if (!window.workspaceFiles[path].modified) {
-                    window.workspaceFiles[path].content = textContent;
-                }
-                loaded++;
-            } catch(err) { failed++; }
+                            if (!window.workspaceFiles[path] || !window.workspaceFiles[path].modified) {
+                                window.workspaceFiles[path] = { content: textContent, modified: false, sha: fileData.sha || '' };
+                            }
+                            loaded++;
+                        } catch(err) { failed++; }
         }
     
         toast(`✅ Loaded ${loaded} files to Workspace` + (failed ? ` (${failed} failed)` : ''), 'ok', 4000);
@@ -2823,19 +2842,19 @@ window.renderBookmarks = function() {
     };
 
     // Lock in any Code View edits before pushing, exporting, or checking AST
-    function syncEditorToSource() {
-          if (viewMode === 'code' && $codeView.value !== sourceContent) {
-            pushState();
-            sourceContent = $codeView.value;
-            window.workspaceFiles = window.workspaceFiles || {};
-            if (ghFilePath) {
-                window.workspaceFiles[ghFilePath] = window.workspaceFiles[ghFilePath] || {};
-                window.workspaceFiles[ghFilePath].content = sourceContent;
-                window.workspaceFiles[ghFilePath].modified = true;
+        function syncEditorToSource() {
+              if (viewMode === 'code' && $codeView.value.replace(/\r\n/g, '\n') !== (sourceContent || '').replace(/\r\n/g, '\n')) {
+                pushState();
+                sourceContent = $codeView.value;
+                window.workspaceFiles = window.workspaceFiles || {};
+                if (ghFilePath) {
+                    window.workspaceFiles[ghFilePath] = window.workspaceFiles[ghFilePath] || {};
+                    window.workspaceFiles[ghFilePath].content = sourceContent;
+                    window.workspaceFiles[ghFilePath].modified = true;
+                }
+                render(sourceContent, true);
+              }
             }
-            render(sourceContent, true);
-          }
-        }
 
 // Wallpaper Logic
 function applyWallpaper(url) {
@@ -4248,25 +4267,27 @@ window.checkAndDownloadLatest = async function(workflowFile) {
   try {
     let data = [];
     for (let page = 1; page <= 10; page++) {
-      const res = await fetch(`https://api.github.com/user/repos?per_page=100&sort=updated&page=${page}`, {
-            headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }
-          });
-      if (res.status === 401) { if (window._fbForceRelogin) window._fbForceRelogin(); throw new Error('GitHub login expired'); }
-      if (!res.ok) throw new Error('Failed to fetch');
-      const chunk = await res.json();
-      data = data.concat(chunk);
-      if (chunk.length < 100) break;
-    }
-        ghRepos = data.map(r => r.full_name);
-
-        if (!ghRepo && ghRepos.length > 0) {
-          ghRepo = ghRepos[0];
-          currentDirectory = '';
+          const res = await fetch(`https://api.github.com/user/repos?per_page=100&sort=updated&page=${page}&_ts=${Date.now()}`, {
+                cache: 'no-store',
+                headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }
+              });
+          if (res.status === 401) { if (window._fbForceRelogin) window._fbForceRelogin(); throw new Error('GitHub login expired'); }
+          if (!res.ok) throw new Error('Failed to fetch');
+          const chunk = await res.json();
+          data = data.concat(chunk);
+          if (chunk.length < 100) break;
         }
-        ghSaveConfig();
-        renderRepoTabs();
-    updateRepoSidebar();
-    if(ghRepo) await fetchFileTree(false, true);
+            ghRepos = data.map(r => r.full_name);
+
+            if (!ghRepo && ghRepos.length > 0) {
+              ghRepo = ghRepos[0];
+              currentDirectory = '';
+            }
+            window._treeCache = {};
+            ghSaveConfig();
+            renderRepoTabs();
+        updateRepoSidebar();
+        if(ghRepo) await fetchFileTree(false, true);
     toast('✅ Repos fetched successfully!');
   } catch(e) {
     toast('❌ Error: ' + e.message, 'err');
@@ -4308,100 +4329,112 @@ async function fetchFileTree(autoLoad = false, silent = false) {
     const ftc = document.getElementById('fileTreeContainer');
     const rtc = document.getElementById('repoTabsContainer');
 
-    if (!silent && window._treeCache[ghRepo]) {
-        currentTreeFiles = window._treeCache[ghRepo];
-        if (autoLoad) {
-                    let targetFile = currentTreeFiles.find(f => f.path.toLowerCase() === 'index.html') 
-                                  || currentTreeFiles.find(f => !f.path.includes('/') && f.path.toLowerCase().endsWith('.html')) 
-                                  || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('/index.html')) 
-                                  || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('.html')) 
-                                  || currentTreeFiles[0];
-                    if (targetFile) {
-                        ghFilePath = targetFile.path;
-                        document.getElementById('ghFilePath').value = ghFilePath;
-                        ghSaveConfig();
-                        syncCurrentFile();
-                    }
-                }
-        renderFileTreeUI();
-        if (repoCollapsed) {
-            ftc.style.display = 'none';
-            rtc.classList.add('expanded');
-        } else {
-            ftc.style.display = 'flex';
-            rtc.classList.remove('expanded');
-        }
-        updateRepoSidebar();
-        return;
-    }
-
-    if (!silent) {
-            ftc.innerHTML = '<div style="color:var(--tm); font-size:10px; padding:10px; text-align:center;"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading directory map...</div>';
-            ftc.style.display = 'flex';
-            rtc.classList.remove('expanded');
+    let usedCache = false;
+        if (!silent && window._treeCache[ghRepo]) {
+            usedCache = true;
+            currentTreeFiles = window._treeCache[ghRepo];
+            renderFileTreeUI();
+            if (repoCollapsed) {
+                ftc.style.display = 'none';
+                rtc.classList.add('expanded');
+            } else {
+                ftc.style.display = 'flex';
+                rtc.classList.remove('expanded');
+            }
             updateRepoSidebar();
         }
-    try {
-            window._branchCache = window._branchCache || {};
-            if (!window._branchCache[ghRepo]) {
-                const repoRes = await fetch(`https://api.github.com/repos/${ghRepo}`, { headers: { Authorization: `token ${ghToken}` }});
-                if (repoRes.ok) {
-                   const repoInfo = await repoRes.json();
-                   window._branchCache[ghRepo] = repoInfo.default_branch || 'main';
-                }
-            }
-            if (window._branchCache[ghRepo] && ghBranch !== window._branchCache[ghRepo]) {
-               ghBranch = window._branchCache[ghRepo];
-            }
 
-            const _treeRepo = ghRepo;
-                        const res = await fetch(`https://api.github.com/repos/${ghRepo}/git/trees/${ghBranch}?recursive=1`, {
-                                                        cache: 'no-store',
-                                headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }
-                            });
-        if (!res.ok) throw new Error('Tree fetch failed');
-        const data = await res.json();
-        
-        if (_treeRepo !== ghRepo) return;
-                const IGNORED = ['node_modules/', '.git/', '.gradle/', 'build/', 'dist/', '.next/', 'vendor/', '.cache/'];
-        currentTreeFiles = window.treeOverlay(data.tree.filter(t => t.type === 'blob' && !IGNORED.some(dir => t.path.includes(dir))));
-        window._treeCache[ghRepo] = currentTreeFiles;
-        
-        if (autoLoad) {
-                            let targetFile = currentTreeFiles.find(f => f.path.toLowerCase() === 'index.html') 
-                                          || currentTreeFiles.find(f => !f.path.includes('/') && f.path.toLowerCase().endsWith('.html')) 
-                                          || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('/index.html')) 
-                                          || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('.html')) 
-                                          || currentTreeFiles[0];
-                            if (targetFile) {
-                                ghFilePath = targetFile.path;
-                                document.getElementById('ghFilePath').value = ghFilePath;
-                                ghSaveConfig();
-                                syncCurrentFile();
-                            }
-                        }
-        
-                renderFileTreeUI();
-        
-                if (!silent) {
-                    if (repoCollapsed) {
-                        ftc.style.display = 'none';
-                        rtc.classList.add('expanded');
-                    } else {
-                        ftc.style.display = 'flex';
-                        rtc.classList.remove('expanded');
-                    }
-                }
-        
+        if (!silent && !usedCache) {
+                ftc.innerHTML = '<div style="color:var(--tm); font-size:10px; padding:10px; text-align:center;"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading directory map...</div>';
+                ftc.style.display = 'flex';
+                rtc.classList.remove('expanded');
                 updateRepoSidebar();
-    } catch (err) {
-        if (!autoLoad && !silent) {
-            ftc.innerHTML = `<div style="color:var(--red); font-size:10px; padding:4px;">Failed to load tree</div>`;
-            ftc.style.display = 'flex';
-            rtc.classList.remove('expanded');
-            updateRepoSidebar();
+            }
+        try {
+                window._branchCache = window._branchCache || {};
+                if (!window._branchCache[ghRepo]) {
+                    const repoRes = await fetch(`https://api.github.com/repos/${ghRepo}?_ts=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
+                    if (repoRes.ok) {
+                       const repoInfo = await repoRes.json();
+                       window._branchCache[ghRepo] = repoInfo.default_branch || 'main';
+                    }
+                }
+                if (!ghBranch && window._branchCache[ghRepo]) {
+                   ghBranch = window._branchCache[ghRepo];
+                   var ghBranchEl = document.getElementById('ghBranch');
+                   if (ghBranchEl) ghBranchEl.value = ghBranch;
+                }
+
+                const _treeRepo = ghRepo;
+                let res = await fetch(`https://api.github.com/repos/${ghRepo}/git/trees/${encodeURIComponent(ghBranch || 'main')}?recursive=1&_ts=${Date.now()}`, {
+                                                cache: 'no-store',
+                        headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }
+                    });
+                if (res.status === 404 && window._branchCache[ghRepo] && ghBranch !== window._branchCache[ghRepo]) {
+                    ghBranch = window._branchCache[ghRepo];
+                    var ghBranchFallbackEl = document.getElementById('ghBranch');
+                    if (ghBranchFallbackEl) ghBranchFallbackEl.value = ghBranch;
+                    ghSaveConfig();
+                    res = await fetch(`https://api.github.com/repos/${ghRepo}/git/trees/${encodeURIComponent(ghBranch)}?recursive=1&_ts=${Date.now()}`, {
+                        cache: 'no-store',
+                        headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }
+                    });
+                }
+            if (!res.ok) throw new Error('Tree fetch failed');
+            const data = await res.json();
+        
+            if (_treeRepo !== ghRepo) return;
+                    const IGNORED = ['node_modules/', '.git/', '.gradle/', 'build/', 'dist/', '.next/', 'vendor/', '.cache/'];
+            currentTreeFiles = window.treeOverlay(data.tree.filter(t => t.type === 'blob' && !IGNORED.some(dir => t.path.includes(dir))));
+            window._treeCache[ghRepo] = currentTreeFiles;
+        
+            if (autoLoad) {
+                                let targetFile = currentTreeFiles.find(f => f.path.toLowerCase() === 'index.html') 
+                                              || currentTreeFiles.find(f => !f.path.includes('/') && f.path.toLowerCase().endsWith('.html')) 
+                                              || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('/index.html')) 
+                                              || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('.html')) 
+                                              || currentTreeFiles[0];
+                                if (targetFile) {
+                                    ghFilePath = targetFile.path;
+                                    document.getElementById('ghFilePath').value = ghFilePath;
+                                    ghSaveConfig();
+                                    syncCurrentFile();
+                                }
+                            }
+        
+                    renderFileTreeUI();
+        
+                    if (!silent) {
+                        if (repoCollapsed) {
+                            ftc.style.display = 'none';
+                            rtc.classList.add('expanded');
+                        } else {
+                            ftc.style.display = 'flex';
+                            rtc.classList.remove('expanded');
+                        }
+                    }
+        
+                    updateRepoSidebar();
+        } catch (err) {
+            if (usedCache && autoLoad && currentTreeFiles.length > 0) {
+                let targetFile = currentTreeFiles.find(f => f.path.toLowerCase() === 'index.html') 
+                              || currentTreeFiles.find(f => !f.path.includes('/') && f.path.toLowerCase().endsWith('.html')) 
+                              || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('/index.html')) 
+                              || currentTreeFiles.find(f => f.path.toLowerCase().endsWith('.html')) 
+                              || currentTreeFiles[0];
+                if (targetFile) {
+                    ghFilePath = targetFile.path;
+                    document.getElementById('ghFilePath').value = ghFilePath;
+                    ghSaveConfig();
+                    syncCurrentFile();
+                }
+            } else if (!autoLoad && !silent && !usedCache) {
+                ftc.innerHTML = `<div style="color:var(--red); font-size:10px; padding:4px;">Failed to load tree</div>`;
+                ftc.style.display = 'flex';
+                rtc.classList.remove('expanded');
+                updateRepoSidebar();
+            }
         }
-    }
 }
 
 function renderFileTreeUI() {
@@ -4627,7 +4660,7 @@ function renderFileTreeUI() {
 
 window.selectFileFromTree = async function(path) {
     syncEditorToSource();
-    if (sourceContent !== lastSavedContent) {
+    if ((sourceContent || '').replace(/\r\n/g, '\n') !== (lastSavedContent || '').replace(/\r\n/g, '\n')) {
         if (!(await window.inAppConfirm('You have unsaved changes. Switch file anyway?', 'Unsaved Changes'))) return;
     }
     ghFilePath = path;
@@ -5295,11 +5328,13 @@ $backdrop.addEventListener('click', function(e) {
     showProgress(30);
     toast(`Switching to branch: ${branchName}...`, 'info');
     ghBranch = branchName;
-    document.getElementById('ghBranch').value = branchName;
-    const sbBranch = document.getElementById('sb-branch-val');
-    if (sbBranch) sbBranch.textContent = branchName;
+        window._repoBranches = window._repoBranches || {};
+        if (ghRepo) window._repoBranches[ghRepo] = branchName;
+        document.getElementById('ghBranch').value = branchName;
+        const sbBranch = document.getElementById('sb-branch-val');
+        if (sbBranch) sbBranch.textContent = branchName;
   
-    ghSaveConfig();
+        ghSaveConfig();
     document.getElementById('branchCloseBtn').click();
   
     window._treeCache = {};
@@ -8439,11 +8474,15 @@ window.addEventListener('DOMContentLoaded', async function() {
                                           }
                                           renderRepoTabs();
 
-                    if (ghRepo && ghToken) {
-                      showMenuLoader('Loading Repository...');
-                      await fetchFileTree(false, true);
-                      if (currentTreeFiles.some(f => f.path === ghFilePath)) { await syncCurrentFile(); } else { await fetchFileTree(true, false); }
-                    } else if (ghRepos.length === 0 && ghToken) {
+                                                              if (window._wsRestoreNow) {
+                                                                try { await Promise.race([window._wsRestoreNow(), new Promise(r => setTimeout(r, 3000))]); } catch (e) {}
+                                                              }
+
+                                                              if (ghRepo && ghToken) {
+                                                                showMenuLoader('Loading Repository...');
+                                                                await fetchFileTree(false, true);
+                                                                if (currentTreeFiles.some(f => f.path === ghFilePath)) { await syncCurrentFile(); } else { await fetchFileTree(true, false); }
+                                                              } else if (ghRepos.length === 0 && ghToken) {
                       showMenuLoader('Fetching Repositories...');
                       await ghFetchAllRepos();
                     }
@@ -9927,21 +9966,22 @@ window.syncCurrentFile = async function() {
       toast('🔄 Syncing from GitHub...', 'info');
     
       window._branchCache = window._branchCache || {};
-      if (!window._branchCache[ghRepo]) {
-          const repoRes = await fetch(`https://api.github.com/repos/${ghRepo}`, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
-          if (repoRes.ok) {
-             const repoInfo = await repoRes.json();
-             window._branchCache[ghRepo] = repoInfo.default_branch || 'main';
-          }
-      }
-      if (window._branchCache[ghRepo] && ghBranch !== window._branchCache[ghRepo]) {
-          ghBranch = window._branchCache[ghRepo];
-          document.getElementById('ghBranch').value = ghBranch;
-          ghSaveConfig();
-      }
+            if (!window._branchCache[ghRepo]) {
+                const repoRes = await fetch(`https://api.github.com/repos/${ghRepo}?_ts=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }});
+                if (repoRes.ok) {
+                   const repoInfo = await repoRes.json();
+                   window._branchCache[ghRepo] = repoInfo.default_branch || 'main';
+                }
+            }
+            if (!ghBranch && window._branchCache[ghRepo]) {
+                ghBranch = window._branchCache[ghRepo];
+                var ghBranchEl = document.getElementById('ghBranch');
+                if (ghBranchEl) ghBranchEl.value = ghBranch;
+                ghSaveConfig();
+            }
 
-      const url = `https://api.github.com/repos/${ghRepo}/contents/${ghFilePath}?ref=${ghBranch}`;
-      const res = await fetch(url, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' } });
+            const url = `https://api.github.com/repos/${ghRepo}/contents/${ghFilePath}?ref=${encodeURIComponent(ghBranch || 'main')}&_ts=${Date.now()}`;
+            const res = await fetch(url, { cache: 'no-store', headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' } });
             if (_reqRepo !== ghRepo || _reqFile !== ghFilePath) { hideProgress(); return; }
     
     if (!res.ok) {
@@ -9975,13 +10015,16 @@ window.syncCurrentFile = async function() {
                     if (isVideo) mime = ext === 'mp4' ? 'video/mp4' : (ext === 'mov' ? 'video/quicktime' : `video/${ext}`);
 
                     let mediaSrc = data.download_url;
-                    if (!mediaSrc && data.content) {
-                        mediaSrc = `data:${mime};base64,${data.content.replace(/\s/g, '')}`;
-                    }
-                    if (!mediaSrc) {
-                        mediaSrc = `https://raw.githubusercontent.com/${ghRepo}/${ghBranch}/${ghFilePath}`;
-                        addLog('warn', `File too large for GitHub Contents API inline data; falling back to raw.githubusercontent.com URL for ${ghFilePath}`);
-                    }
+                                        if (mediaSrc && !mediaSrc.includes('token=')) {
+                                            mediaSrc += (mediaSrc.includes('?') ? '&' : '?') + '_ts=' + Date.now();
+                                        }
+                                        if (!mediaSrc && data.content) {
+                                            mediaSrc = `data:${mime};base64,${data.content.replace(/\s/g, '')}`;
+                                        }
+                                        if (!mediaSrc) {
+                                            mediaSrc = `https://raw.githubusercontent.com/${ghRepo}/${ghBranch}/${ghFilePath}?_ts=${Date.now()}`;
+                                            addLog('warn', `File too large for GitHub Contents API inline data; falling back to raw.githubusercontent.com URL for ${ghFilePath}`);
+                                        }
         
                             viewMode = 'preview';
                                                         document.getElementById('viewBtn').style.color = '#ffffff';
@@ -10012,29 +10055,70 @@ window.syncCurrentFile = async function() {
                 }
 
     /* --- JS FIX: Safe TextDecoder for UTF-8 compatibility (Emojis/Foreign Characters) --- */
-        if (data.content === undefined && data.download_url) {
-            const rawRes = await fetch(data.download_url);
-            if (!rawRes.ok) throw new Error('Failed to fetch raw content');
-            sourceContent = await rawRes.text();
-        } else {
-            const binaryString = atob((data.content || '').replace(/\s/g, ''));
-            const len = binaryString.length;
-            const bytes = new Uint8Array(len);
-            for (let i = 0; i < len; i++) {
-                bytes[i] = binaryString.charCodeAt(i);
-            }
-            sourceContent = new TextDecoder('utf-8').decode(bytes);
-        }
-        
-                window.workspaceFiles = window.workspaceFiles || {};
-            if (window.workspaceFiles[ghFilePath] && window.workspaceFiles[ghFilePath].modified) {
-                sourceContent = window.workspaceFiles[ghFilePath].content;
-                lastSavedContent = ""; 
-                toast(`⚠ Merged ${ghFilePath.split('/').pop()} with unsaved workspace changes!`);
+            if (data.content === undefined && (data.sha || data.download_url)) {
+                let rawRes = null;
+                if (data.sha) {
+                    rawRes = await fetch(`https://api.github.com/repos/${ghRepo}/git/blobs/${data.sha}?_ts=${Date.now()}`, {
+                        cache: 'no-store',
+                        headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3.raw' }
+                    });
+                }
+                if ((!rawRes || !rawRes.ok) && data.download_url) {
+                    const rawUrl = data.download_url + (data.download_url.includes('?') ? '&' : '?') + '_ts=' + Date.now();
+                    rawRes = await fetch(rawUrl, { cache: 'no-store' });
+                }
+                if (!rawRes || !rawRes.ok) throw new Error('Failed to fetch raw content');
+                sourceContent = await rawRes.text();
             } else {
-                lastSavedContent = sourceContent;
-                window.workspaceFiles[ghFilePath] = { content: sourceContent, modified: false };
+                const binaryString = atob((data.content || '').replace(/\s/g, ''));
+                const len = binaryString.length;
+                const bytes = new Uint8Array(len);
+                for (let i = 0; i < len; i++) {
+                    bytes[i] = binaryString.charCodeAt(i);
+                }
+                sourceContent = new TextDecoder('utf-8').decode(bytes);
             }
+        
+                    window.workspaceFiles = window.workspaceFiles || {};
+                const remoteContent = sourceContent;
+                const localEntry = window.workspaceFiles[ghFilePath];
+                const remoteNorm = remoteContent.replace(/\r\n/g, '\n');
+                if (localEntry && localEntry.modified) {
+                    const localNorm = (localEntry.content || '').replace(/\r\n/g, '\n');
+                    if (localNorm === remoteNorm) {
+                        lastSavedContent = remoteContent;
+                        window.workspaceFiles[ghFilePath] = { content: remoteContent, modified: false, sha: data.sha || '' };
+                        if (window._wsSaveNow) window._wsSaveNow(true);
+                    } else {
+                        const remoteChanged = !!(data.sha && localEntry.sha && data.sha !== localEntry.sha);
+                        const needsPrompt = !!(localEntry.restoredFromDb || remoteChanged || !localEntry.sha);
+                        let useRemote = false;
+                        if (needsPrompt && window.inAppConfirm) {
+                            const shortName = ghFilePath.split('/').pop() || ghFilePath;
+                            const promptMsg = remoteChanged
+                                ? `"${shortName}" was updated on GitHub. Load the latest version from GitHub and discard your local unsaved draft?`
+                                : `You have a local unsaved draft of "${shortName}" that differs from GitHub. Load the latest version from GitHub instead (discards local draft)?`;
+                            useRemote = await window.inAppConfirm(promptMsg, 'GitHub Version Differs');
+                            if (_reqRepo !== ghRepo || _reqFile !== ghFilePath) { hideProgress(); return; }
+                        }
+                        if (useRemote) {
+                            sourceContent = remoteContent;
+                            lastSavedContent = remoteContent;
+                            window.workspaceFiles[ghFilePath] = { content: remoteContent, modified: false, sha: data.sha || '' };
+                            if (window._wsSaveNow) window._wsSaveNow(true);
+                            toast(`✅ Loaded latest ${ghFilePath.split('/').pop()} from GitHub`, 'ok');
+                        } else {
+                            sourceContent = localEntry.content;
+                            lastSavedContent = remoteContent;
+                            localEntry.sha = data.sha || localEntry.sha || '';
+                            localEntry.restoredFromDb = false;
+                            toast(`⚠ Merged ${ghFilePath.split('/').pop()} with unsaved workspace changes!`);
+                        }
+                    }
+                } else {
+                    lastSavedContent = remoteContent;
+                    window.workspaceFiles[ghFilePath] = { content: remoteContent, modified: false, sha: data.sha || '' };
+                }
     
             fileName = ghFilePath.split('/').pop() || 'index.html';
                     if (!sourceContent.trim()) { sourceContent = '\n'; lastSavedContent = '\n'; window.workspaceFiles[ghFilePath].content = '\n'; }
@@ -10120,47 +10204,58 @@ window.oneClickPush = async function(customMsg) {
         toast('⬆ Pushing to GitHub...', 'info');
         let f = filesToCommit[0];
         let sha = null;
-        const getUrl = `https://api.github.com/repos/${ghRepo}/contents/${f.path}?ref=${ghBranch}`;
-        const getRes = await fetch(getUrl, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }, cache: 'no-store' });
-                if (getRes.ok) sha = (await getRes.json()).sha;
+        const getUrl = `https://api.github.com/repos/${ghRepo}/contents/${f.path}?ref=${encodeURIComponent(ghBranch)}&_ts=${Date.now()}`;
+                const getRes = await fetch(getUrl, { headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json' }, cache: 'no-store' });
+                        if (getRes.ok) sha = (await getRes.json()).sha;
         
-                const encoded = unicodeToBase64(f.content);
-                const body = { message: msg, content: encoded, branch: ghBranch };
-        if (sha) body.sha = sha;
+                        const encoded = unicodeToBase64(f.content);
+                        const body = { message: msg, content: encoded, branch: ghBranch };
+                if (sha) body.sha = sha;
 
-        const putRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${f.path}`, {
-          method: 'PUT',
-          headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json', 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
+                const putRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${f.path}`, {
+                  method: 'PUT',
+                  headers: { Authorization: `token ${ghToken}`, Accept: 'application/vnd.github.v3+json', 'Content-Type': 'application/json' },
+                  body: JSON.stringify(body)
+                });
 
-        if (putRes.ok) {
-          toast('✅ Pushed to GitHub!');
-          addLog('ok', `Pushed ${f.path} to ${ghRepo}`);
-          if (f.path === ghFilePath) lastSavedContent = f.content;
-          if (window.workspaceFiles && window.workspaceFiles[f.path]) window.workspaceFiles[f.path].modified = false;
-          updateStatusBar();
-        } else {
-          const errData = await putRes.json().catch(()=>({}));
-          throw new Error(errData.message || putRes.statusText);
-        }
-    } else {
-        toast(`⬆ Pushing ${filesToCommit.length} files to GitHub...`, 'info');
-        let uploadArray = filesToCommit.map(f => ({
-                    path: f.path,
-                    base64Content: unicodeToBase64(f.content)
-                }));
-                let batchResult = await uploadFilesAsSingleCommit(ghRepo, ghBranch, uploadArray, msg);
+                if (putRes.ok) {
+                  const putData = await putRes.json().catch(() => ({}));
+                  const newSha = putData && putData.content && putData.content.sha ? putData.content.sha : '';
+                  toast('✅ Pushed to GitHub!');
+                  addLog('ok', `Pushed ${f.path} to ${ghRepo}`);
+                  if (f.path === ghFilePath) lastSavedContent = f.content;
+                  if (window.workspaceFiles && window.workspaceFiles[f.path]) {
+                    window.workspaceFiles[f.path].modified = false;
+                    window.workspaceFiles[f.path].restoredFromDb = false;
+                    if (newSha) window.workspaceFiles[f.path].sha = newSha;
+                  }
+                  if (window._wsSaveNow) window._wsSaveNow(true);
+                  updateStatusBar();
+                } else {
+                  const errData = await putRes.json().catch(()=>({}));
+                  throw new Error(errData.message || putRes.statusText);
+                }
+            } else {
+                toast(`⬆ Pushing ${filesToCommit.length} files to GitHub...`, 'info');
+                let uploadArray = filesToCommit.map(f => ({
+                            path: f.path,
+                            base64Content: unicodeToBase64(f.content)
+                        }));
+                        let batchResult = await uploadFilesAsSingleCommit(ghRepo, ghBranch, uploadArray, msg);
         
-        toast(`✅ Pushed ${batchResult.uploaded} files to GitHub!`);
-        addLog('ok', `Pushed ${batchResult.uploaded} files to ${ghRepo} in one commit.`);
+                toast(`✅ Pushed ${batchResult.uploaded} files to GitHub!`);
+                addLog('ok', `Pushed ${batchResult.uploaded} files to ${ghRepo} in one commit.`);
         
-        filesToCommit.forEach(f => {
-            if (f.path === ghFilePath) lastSavedContent = f.content;
-            if (window.workspaceFiles && window.workspaceFiles[f.path]) window.workspaceFiles[f.path].modified = false;
-        });
-        updateStatusBar();
-    }
+                filesToCommit.forEach(f => {
+                    if (f.path === ghFilePath) lastSavedContent = f.content;
+                    if (window.workspaceFiles && window.workspaceFiles[f.path]) {
+                        window.workspaceFiles[f.path].modified = false;
+                        window.workspaceFiles[f.path].restoredFromDb = false;
+                    }
+                });
+                if (window._wsSaveNow) window._wsSaveNow(true);
+                updateStatusBar();
+            }
   } catch(e) {
     toast('❌ Push failed: ' + e.message, 'err');
     addLog('err', 'GitHub Push Error: ' + e.message);
@@ -11529,45 +11624,85 @@ window.oneClickPush = async function(customMsg) {
                         });
                     });
                 };
-                function sig() {
-                    var f = window.workspaceFiles || {}, s = window._wsStore || {};
-                    return Object.keys(f).map(function(k) { return k + ':' + ((f[k] && f[k].content) || '').length + ':' + (f[k] && f[k].modified ? 1 : 0); }).join('|') + '#' + Object.keys(s).join('|') + '#' + ghRepo + '#' + ghFilePath;
-                }
-                function save(force) {
-                    try {
-                        var sg = sig();
-                        if (!force && sg === lastSig) return;
-                        lastSig = sg;
-                        var snap = JSON.parse(JSON.stringify({ files: window.workspaceFiles || {}, store: window._wsStore || {}, repo: ghRepo, file: ghFilePath, ts: Date.now() }));
-                        window.wsDbPut('state', snap).catch(function(e) { console.warn('IndexedDB save failed:', e); });
-                    } catch (e) { console.warn('IndexedDB snapshot failed:', e); }
-                }
-                function restore() {
-                    window.wsDbGet('state').then(function(st) {
-                        var n = 0;
-                        if (st) {
-                            if (st.repo === ghRepo) {
-                                window.workspaceFiles = window.workspaceFiles || {};
-                                Object.keys(st.files || {}).forEach(function(k) {
-                                    if (!window.workspaceFiles[k]) { window.workspaceFiles[k] = st.files[k]; n++; }
-                                });
-                            }
-                            window._wsStore = window._wsStore || {};
-                            Object.keys(st.store || {}).forEach(function(k) { if (!window._wsStore[k]) window._wsStore[k] = st.store[k]; });
-                        }
-                        if (n) { toast('♻️ Restored ' + n + ' workspace file(s)', 'info'); try { updateStatusBar(); } catch (e) {} }
-                    }).catch(function(e) { console.warn('IndexedDB restore failed:', e); }).then(function() {
-                        lastSig = sig();
-                        setInterval(function() { save(false); }, 3000);
-                        window.addEventListener('pagehide', function() { save(true); });
-                        document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') save(true); });
-                    });
-                }
-                var tries = 0;
-                var waiter = setInterval(function() {
-                    tries++;
-                    if (ghConfigLoaded || tries > 30) { clearInterval(waiter); restore(); }
-                }, 500);
+                function onlyModified(map) {
+                                    var out = {};
+                                    Object.keys(map || {}).forEach(function(k) {
+                                        var entry = map[k];
+                                        if (entry && entry.modified) {
+                                            out[k] = { content: entry.content, modified: true, sha: entry.sha || '' };
+                                        }
+                                    });
+                                    return out;
+                                }
+                                function onlyModifiedStore(store) {
+                                    var out = {};
+                                    Object.keys(store || {}).forEach(function(repoKey) {
+                                        var mod = onlyModified(store[repoKey]);
+                                        if (Object.keys(mod).length > 0) out[repoKey] = mod;
+                                    });
+                                    return out;
+                                }
+                                function sig() {
+                                    var f = onlyModified(window.workspaceFiles), s = onlyModifiedStore(window._wsStore);
+                                    var fSig = Object.keys(f).map(function(k) { return k + ':' + (f[k].content || '').length + ':' + (f[k].sha || ''); }).join('|');
+                                    var sSig = Object.keys(s).map(function(r) { return r + ':' + Object.keys(s[r]).length; }).join('|');
+                                    return fSig + '#' + sSig + '#' + ghRepo + '#' + ghFilePath;
+                                }
+                                function save(force) {
+                                    try {
+                                        var sg = sig();
+                                        if (!force && sg === lastSig) return;
+                                        lastSig = sg;
+                                        var snap = JSON.parse(JSON.stringify({ files: onlyModified(window.workspaceFiles), store: onlyModifiedStore(window._wsStore), repo: ghRepo, file: ghFilePath, ts: Date.now() }));
+                                        window.wsDbPut('state', snap).catch(function(e) { console.warn('IndexedDB save failed:', e); });
+                                    } catch (e) { console.warn('IndexedDB snapshot failed:', e); }
+                                }
+                                window._wsSaveNow = save;
+                                var restorePromise = null;
+                                function restore() {
+                                    if (restorePromise) return restorePromise;
+                                    restorePromise = window.wsDbGet('state').then(function(st) {
+                                        var n = 0;
+                                        if (st) {
+                                            if (st.repo === ghRepo) {
+                                                window.workspaceFiles = window.workspaceFiles || {};
+                                                Object.keys(st.files || {}).forEach(function(k) {
+                                                    var entry = st.files[k];
+                                                    if (entry && entry.modified && !window.workspaceFiles[k]) {
+                                                        window.workspaceFiles[k] = { content: entry.content, modified: true, sha: entry.sha || '', restoredFromDb: true };
+                                                        n++;
+                                                    }
+                                                });
+                                            }
+                                            window._wsStore = window._wsStore || {};
+                                            Object.keys(st.store || {}).forEach(function(repoKey) {
+                                                var modMap = {};
+                                                Object.keys(st.store[repoKey] || {}).forEach(function(k) {
+                                                    var entry = st.store[repoKey][k];
+                                                    if (entry && entry.modified) {
+                                                        modMap[k] = { content: entry.content, modified: true, sha: entry.sha || '', restoredFromDb: true };
+                                                    }
+                                                });
+                                                if (Object.keys(modMap).length > 0 && !window._wsStore[repoKey]) {
+                                                    window._wsStore[repoKey] = modMap;
+                                                }
+                                            });
+                                        }
+                                        if (n) { toast('♻️ Restored ' + n + ' unsaved draft(s)', 'info'); try { updateStatusBar(); } catch (e) {} }
+                                    }).catch(function(e) { console.warn('IndexedDB restore failed:', e); }).then(function() {
+                                        lastSig = sig();
+                                        setInterval(function() { save(false); }, 3000);
+                                        window.addEventListener('pagehide', function() { save(true); });
+                                        document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') save(true); });
+                                    });
+                                    return restorePromise;
+                                }
+                                window._wsRestoreNow = restore;
+                                var tries = 0;
+                                var waiter = setInterval(function() {
+                                    tries++;
+                                    if (ghConfigLoaded || tries > 30) { clearInterval(waiter); restore(); }
+                                }, 500);
             })();
 
             window.pickMoveDestination = function(title, subtitle, excludes, startDir) {
@@ -11788,8 +11923,11 @@ window.oneClickPush = async function(customMsg) {
                     centerModal(ftModal);
                     bringModalToFront(ftModal);
                     document.getElementById('menu-backdrop').classList.add('open');
-                    window.renderFullTreeModal();
-                };
+                                        window.renderFullTreeModal();
+                                        fetchFileTree(false, true).then(function() {
+                                            if (ftModal.classList.contains('open') && window.renderFullTreeModal) window.renderFullTreeModal();
+                                        }).catch(function() {});
+                                    };
 
                 window.toggleModalRepoList = function() {
                     const list = document.getElementById('modalRepoList');
