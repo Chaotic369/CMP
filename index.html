@@ -13929,8 +13929,40 @@ if (window.bootProgress) window.bootProgress('Ready');
       if (window.AndroidClipboard && typeof window.AndroidClipboard.read === 'function') t = window.AndroidClipboard.read();
       else if (navigator.clipboard && navigator.clipboard.readText) t = await navigator.clipboard.readText();
     } catch (e) {}
-    if (/^\s*\?\s*\d/.test(t || '')) more(t); else openUI();
-  }
+    if (E1.sel.size && /^\s*\?\s*\d/.test(t || '')) more(t);
+        else if (E1.files.length && /\b\d+\.\d+\b/.test(t || '')) pick(t);
+        else openUI();
+      }
+      async function repoIndex() {
+        toast('⏳ Loading repo files…', 'info');
+        try { await getMultiProjectFilesMap(); } catch (e) {}
+        collect();
+        if (!E1.files.length) { toast('❌ No files loaded', 'warn'); return; }
+        var task = document.getElementById('aiInstruction').value.trim();
+        var out = ['Planner. No code. Pick the chunk ids needed for the task: ones to edit, plus callers/callees, markup+css of touched elements, shared state.',
+          'Reply only: EDIT: 1.3,2.4  NEED: 1.1',
+          '>' + task];
+        var n = 0;
+        E1.files.forEach(function (f, fi) {
+          out.push('F' + (fi + 1) + ' ' + f.path);
+          chunksOf(f).forEach(function (c, ci) { n++; out.push((fi + 1) + '.' + (ci + 1) + ' ' + String(c.name).slice(0, 40)); });
+        });
+        E1.sel.clear(); E1.rules = true;
+        var p = out.join('\n');
+        cmCopy(p, '🗺 Repo index copied: ' + E1.files.length + ' files, ' + n + ' chunks, ~' + Math.round(p.length / 3.5) + ' tokens. Paste to AI, copy its reply, tap Chunks.');
+      }
+      function pick(t) {
+        var seen = {}, ids = (String(t).match(/\b\d+\.\d+\b/g) || []).filter(function (id) {
+          if (seen[id] || !getChunk(id)) return false; seen[id] = 1; return true;
+        });
+        if (!ids.length) { toast('No valid chunk ids in the clipboard', 'warn'); return; }
+        var task = document.getElementById('aiInstruction').value.trim();
+        ids.forEach(function (id) { E1.sel.add(id); });
+        E1.defF = +ids[0].split('.')[0];
+        var p = buildPayload(ids, task, E1.rules);
+        cmCopy(p, '🧩 Payload copied: ' + ids.length + ' chunk(s), ~' + Math.round(p.length / 3.5) + ' tokens');
+        E1.rules = false;
+      }
   function repair() {
     var f = E1.fail;
     var p = 'E1 fail: ' + f.msg + '\n' + (f.hdrs.length ? 'Your edits were: ' + f.hdrs.join(' ; ').slice(0, 600) + '\n' : '') + 'Resend ONLY the corrected edits (same protocol).';
