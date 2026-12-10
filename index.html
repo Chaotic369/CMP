@@ -13631,6 +13631,323 @@ addLog('info', 'AI Compile PRO Sovereign IDE ready.');
 try { if (window.restoreActiveBuild && !window._bpRestored) window.restoreActiveBuild(); } catch (e) {}
 if (window.bootDone) window.bootDone();
 if (window.bootProgress) window.bootProgress('Ready');
+
+/* ===== E1: tap-select chunks + line-edit protocol ===== */
+(function () {
+  var RULES = 'Edit protocol. Input: ">task" then "@f.c name" chunks of "k code" lines (f=file, c=chunk, k=line no. in chunk).\n' +
+    'Reply only edits:\n@f.c =k-j  replace lines k-j with body\n@f.c +k  insert body after line k (+0=top)\n@f.c -k-j  delete\n@f.c ~k-j a|b  swap text a to b in lines k-j\n' +
+    'Body: raw code, same indent, no numbers, smallest range. Unseen chunk needed: reply only "?f.c,f.c"';
+  var E1 = window.E1 = { files: [], sel: new Set(), defF: 1, cache: {}, rules: true, skipC: false, ui: null, fail: null };
+  var FENCE = /^\s*\x60\x60\x60/;
+
+  function base(p) { return String(p).split('/').pop(); }
+  function el(t, css, txt) { var e = document.createElement(t); if (css) e.style.cssText = css; if (txt != null) e.textContent = txt; return e; }
+  function curText(p) {
+    if (p === ghFilePath) { syncEditorToSource(); return sourceContent; }
+    var w = (window.workspaceFiles || {})[p];
+    return w ? w.content : null;
+  }
+  function chunksOf(f) {
+    if (!f.chunks) {
+      var c = E1.cache[f.hash];
+      if (!c) {
+        try { c = buildChunkMap(f.content); } catch (e) { c = []; }
+        if (!c || !c.length) c = [{ a: 0, b: f.content.split('\n').length - 1, name: 'whole file', chars: f.content.length }];
+        E1.cache[f.hash] = c;
+      }
+      f.chunks = c;
+    }
+    return f.chunks;
+  }
+  function collect() {
+    syncEditorToSource();
+    var m = {}, ws = window.workspaceFiles || {};
+    Object.keys(ws).forEach(function (p) { if (ws[p] && typeof ws[p].content === 'string') m[p] = ws[p].content; });
+    if (ghFilePath && sourceContent) m[ghFilePath] = sourceContent;
+    var paths = Object.keys(m).filter(function (p) {
+      return /\.(html?|js|jsx|ts|tsx|css|json|md|txt|xml|svg|ya?ml|py|java|kt|gradle|sh)$/i.test(p) && !/\.min\./i.test(p) && m[p].length > 0;
+    });
+    paths.sort(function (a, b) { return a === ghFilePath ? -1 : b === ghFilePath ? 1 : a.localeCompare(b); });
+    var same = paths.join('|') === E1.files.map(function (f) { return f.path; }).join('|');
+    if (!same) E1.sel.clear();
+    E1.files = paths.map(function (p) { return { path: p, content: m[p], hash: cmHash(m[p]), chunks: null }; });
+    if (!E1.files.length) E1.sel.clear();
+  }
+  function idCmp(a, b) { var x = a.split('.'), y = b.split('.'); return (x[0] - y[0]) || (x[1] - y[1]); }
+  function getChunk(id) {
+    var p = id.split('.'), f = E1.files[p[0] - 1];
+    if (!f) return null;
+    var c = chunksOf(f)[p[1] - 1];
+    return c ? { f: f, c: c } : null;
+  }
+  function buildPayload(ids, task, withRules) {
+    var out = [];
+    if (withRules) out.push(RULES);
+    out.push('>' + task);
+    ids.slice().sort(idCmp).forEach(function (id) {
+      var g = getChunk(id); if (!g) return;
+      var lines = g.f.content.split('\n');
+      out.push('@' + id + ' ' + String(g.c.name).slice(0, 40));
+      for (var i = g.c.a; i <= g.c.b; i++) {
+        var l = (lines[i] || '').replace(/\s+$/, '');
+        if (!l.trim()) continue;
+        if (E1.skipC && /\.(js|jsx|ts|tsx|css)$/i.test(g.f.path) && /^\s*\/\//.test(l)) continue;
+        out.push((i - g.c.a + 1) + ' ' + l);
+      }
+    });
+    return out.join('\n');
+  }
+
+  /* ---------- tap-select picker ---------- */
+  function draw() {
+    var u = E1.ui; if (!u) return;
+    var q = u.q.value.trim().toLowerCase();
+    u.list.innerHTML = '';
+    E1.files.forEach(function (f, fi) {
+      var open = u.open.has(fi) || !!q;
+      var head = el('div', 'display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:11px;font-weight:600;background:rgba(255,255,255,0.05);margin-top:4px;');
+      head.appendChild(el('span', 'color:var(--teal);flex-shrink:0;', 'F' + (fi + 1)));
+      head.appendChild(el('span', 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', f.path));
+      var all = el('span', 'color:var(--blue);font-size:10px;flex-shrink:0;padding:2px 6px;', 'all');
+      all.onclick = function (ev) {
+        ev.stopPropagation();
+        var cs = chunksOf(f), every = cs.every(function (c, ci) { return E1.sel.has((fi + 1) + '.' + (ci + 1)); });
+        cs.forEach(function (c, ci) { var id = (fi + 1) + '.' + (ci + 1); if (every) E1.sel.delete(id); else E1.sel.add(id); });
+        draw();
+      };
+      head.appendChild(all);
+      head.onclick = function () { if (u.open.has(fi)) u.open.delete(fi); else u.open.add(fi); draw(); };
+      u.list.appendChild(head);
+      if (!open) return;
+      chunksOf(f).forEach(function (c, ci) {
+        var id = (fi + 1) + '.' + (ci + 1);
+        if (q && (f.path + ' ' + c.name).toLowerCase().indexOf(q) === -1) return;
+        var on = E1.sel.has(id);
+        var r = el('div', 'display:flex;align-items:center;gap:8px;padding:6px 8px 6px 18px;border-radius:8px;cursor:pointer;font-size:11px;background:' + (on ? 'rgba(92,157,255,0.22)' : 'transparent') + ';');
+        var ic = el('i', 'font-size:12px;flex-shrink:0;color:' + (on ? 'var(--blue)' : 'rgba(255,255,255,0.4)') + ';');
+        ic.className = on ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle';
+        r.appendChild(ic);
+        r.appendChild(el('span', 'color:rgba(255,255,255,0.5);font-family:monospace;flex-shrink:0;', id));
+        r.appendChild(el('span', 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', c.name));
+        r.appendChild(el('span', 'font-size:9px;color:rgba(255,255,255,0.45);flex-shrink:0;', ((c.chars || 0) / 1024).toFixed(1) + 'K'));
+        r.onclick = function () { if (E1.sel.has(id)) E1.sel.delete(id); else E1.sel.add(id); draw(); };
+        u.list.appendChild(r);
+      });
+    });
+    var chars = 0;
+    E1.sel.forEach(function (id) { var g = getChunk(id); if (g) chars += g.c.chars || 0; });
+    u.count.textContent = E1.sel.size + ' chunk(s) · ~' + Math.round(chars / 3.5) + ' tokens';
+  }
+  function closeUI() { if (E1.ui && E1.ui.ov.parentNode) E1.ui.ov.parentNode.removeChild(E1.ui.ov); E1.ui = null; }
+  function openUI() {
+    collect();
+    if (!E1.files.length) { toast('❌ Open or load a file first', 'warn'); return Promise.resolve(); }
+    var ai = document.getElementById('aiInstruction');
+    if (E1.ui) { E1.ui.ta.value = ai.value; draw(); return Promise.resolve(); }
+    var B = 'background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.15);padding:4px 10px;border-radius:8px;font-size:10px;font-weight:600;cursor:pointer;height:28px;';
+    var ov = el('div', 'position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:1000009;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;');
+    var card = el('div', 'width:100%;max-width:520px;height:88vh;display:flex;flex-direction:column;background:#111215;border-radius:14px;overflow:hidden;color:#fff;');
+    ov.appendChild(card);
+    var head = el('div', 'display:flex;align-items:center;gap:8px;padding:10px 14px;');
+    head.appendChild(el('div', 'flex:1;font-size:12px;font-weight:600;', 'E1 · tap chunks to send'));
+    var repoBtn = el('button', B, 'Load repo files'); repoBtn.type = 'button';
+    var xBtn = el('button', B, 'Close'); xBtn.type = 'button';
+    head.appendChild(repoBtn); head.appendChild(xBtn);
+    card.appendChild(head);
+    var ta = el('textarea', 'margin:0 14px;height:48px;font-size:11px;padding:6px 8px;border-radius:8px;resize:none;box-sizing:border-box;');
+    ta.placeholder = 'Task...'; ta.value = ai.value;
+    ta.addEventListener('input', function () { ai.value = ta.value; });
+    card.appendChild(ta);
+    var q = el('input', 'margin:6px 14px 0;font-size:11px;padding:6px 10px;border-radius:8px;box-sizing:border-box;');
+    q.type = 'text'; q.placeholder = 'Filter chunks / files...';
+    q.addEventListener('input', draw);
+    card.appendChild(q);
+    var list = el('div', 'flex:1;overflow-y:auto;padding:4px 8px;');
+    card.appendChild(list);
+    var foot = el('div', 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;');
+    var count = el('span', 'flex:1;min-width:90px;font-size:10px;color:rgba(255,255,255,0.7);', '');
+    function chk(label, key) {
+      var w = el('label', 'display:flex;align-items:center;gap:4px;font-size:10px;cursor:pointer;');
+      var c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!E1[key];
+      c.addEventListener('change', function () { E1[key] = c.checked; });
+      w.appendChild(c); w.appendChild(document.createTextNode(label));
+      return { w: w, c: c };
+    }
+    var cRules = chk('rules', 'rules'), cSkip = chk('skip //comments', 'skipC');
+    var cp = el('button', B + 'color:var(--green);background:rgba(57,211,83,0.18);', 'Copy payload'); cp.type = 'button';
+    foot.appendChild(count); foot.appendChild(cRules.w); foot.appendChild(cSkip.w); foot.appendChild(cp);
+    card.appendChild(foot);
+    ov.addEventListener('click', function (ev) { if (ev.target === ov) closeUI(); });
+    xBtn.addEventListener('click', closeUI);
+    repoBtn.addEventListener('click', async function () {
+      try { await getMultiProjectFilesMap(); } catch (e) {}
+      collect(); draw();
+    });
+    cp.addEventListener('click', function () {
+      var task = ta.value.trim();
+      if (!E1.sel.size) { toast('Tap at least one chunk', 'warn'); return; }
+      if (!task) { toast('Type the task first', 'warn'); return; }
+      ai.value = task;
+      var ids = Array.from(E1.sel).sort(idCmp);
+      E1.defF = +ids[0].split('.')[0];
+      var p = buildPayload(ids, task, E1.rules);
+      cmCopy(p, '📋 E1 payload copied: ' + ids.length + ' chunk(s), ~' + Math.round(p.length / 3.5) + ' tokens' + (E1.rules ? ' (with rules)' : ''));
+      if (E1.rules) { E1.rules = false; cRules.c.checked = false; }
+    });
+    document.body.appendChild(ov);
+    E1.ui = { ov: ov, ta: ta, q: q, list: list, count: count, open: new Set([0]) };
+    draw();
+    return Promise.resolve();
+  }
+
+  /* ---------- "?f.c,f.c" reply: send only the extra chunks ---------- */
+  function more(txt) {
+    if (!E1.files.length) { toast('Build a payload first (Index button)', 'warn'); return; }
+    var ids = (String(txt).match(/\d+(?:\.\d+)?/g) || []).map(function (s) { return s.indexOf('.') < 0 ? E1.defF + '.' + s : s; });
+    var add = ids.filter(function (id, i) { return ids.indexOf(id) === i && getChunk(id) && !E1.sel.has(id); });
+    if (!add.length) { toast('Those chunks were already sent or do not exist', 'warn'); return; }
+    add.forEach(function (id) { E1.sel.add(id); });
+    cmCopy(buildPayload(add, 'same task, extra chunks you asked for', false), '📋 Extra payload copied: ' + add.join(', '));
+  }
+
+  /* ---------- apply edits ---------- */
+  function failE1(msg, hdrs) {
+    E1.fail = { msg: msg, hdrs: hdrs || [] };
+    toast('❌ E1 aborted: ' + msg + '\nNothing changed. Tap 🛠 Repair.', 'err', 7000);
+    addLog('err', 'E1 aborted: ' + msg);
+    return true;
+  }
+  function apply(text) {
+    if (!E1.files.length) return failE1('no payload in memory (page reloaded?). Build the payload again');
+    var H = /^@(?:(\d+)\.)?(\d+)\s+([=+~-])(\d+)(?:-(\d+))?(?:\s+(.*))?$/;
+    var ops = [], cur = null;
+    String(text).replace(/\r\n?/g, '\n').split('\n').forEach(function (l) {
+      if (FENCE.test(l)) return;
+      var m = H.exec(l);
+      if (m) {
+        cur = { f: +(m[1] || E1.defF), c: +m[2], op: m[3], k: +m[4], j: m[5] ? +m[5] : +m[4], rest: m[6] || '', body: [], hdr: l.trim() };
+        ops.push(cur);
+      } else if (cur) cur.body.push(l);
+    });
+    if (!ops.length) return failE1('no valid edit lines found');
+    var hdrs = ops.map(function (o) { return o.hdr; });
+    var byF = {}, err = null;
+    ops.forEach(function (o) {
+      if (err) return;
+      var f = E1.files[o.f - 1];
+      if (!f) { err = 'unknown file ' + o.f; return; }
+      var ch = chunksOf(f)[o.c - 1];
+      if (!ch || !E1.sel.has(o.f + '.' + o.c)) { err = 'chunk ' + o.f + '.' + o.c + ' was not sent'; return; }
+      var n = ch.b - ch.a + 1;
+      if (o.op === '+') { if (o.k > n) err = o.hdr + ' : line out of range (chunk has ' + n + ')'; }
+      else if (o.k < 1 || o.j < o.k || o.j > n) err = o.hdr + ' : line range out of bounds (chunk has ' + n + ')';
+      o.ch = ch;
+      (byF[o.f] = byF[o.f] || []).push(o);
+    });
+    if (err) return failE1(err, hdrs);
+    var res = {}, count = 0;
+    Object.keys(byF).forEach(function (fi) {
+      if (err) return;
+      var f = E1.files[fi - 1], now = curText(f.path);
+      if (now == null || cmHash(now) !== f.hash) { err = base(f.path) + ' changed since the payload was built. Rebuild the payload'; return; }
+      var lines = f.content.split('\n'), blocks = [];
+      byF[fi].forEach(function (o) {
+        if (err) return;
+        var a = o.ch.a, S = a + o.k, E = a + o.j;
+        if (o.op === '~') {
+          var p = o.rest.indexOf('|');
+          if (p < 1) { err = o.hdr + ' : swap needs a|b'; return; }
+          var x = o.rest.slice(0, p), y = o.rest.slice(p + 1), hit = 0;
+          for (var i = S - 1; i <= E - 1; i++) {
+            if (lines[i] != null && lines[i].indexOf(x) !== -1) { hit++; lines[i] = lines[i].split(x).join(y); }
+          }
+          if (!hit) err = o.hdr + ' : text "' + x + '" not found';
+          else count++;
+          return;
+        }
+        var body = o.body.slice();
+        while (body.length && !body[body.length - 1].trim()) body.pop();
+        if (o.op === '=') {
+          var pb = (lines[S - 2] || '').trim(), nb = (lines[E] || '').trim();
+          if (body.length > 1 && body[0].trim().length >= 10 && body[0].trim() === pb) body.shift();
+          if (body.length > 1 && body[body.length - 1].trim().length >= 10 && body[body.length - 1].trim() === nb) body.pop();
+          blocks.push('@@ replace ' + S + '-' + E);
+          blocks.push.apply(blocks, body);
+        } else if (o.op === '-') {
+          blocks.push('@@ delete ' + S + '-' + E);
+        } else {
+          blocks.push('@@ insert after ' + (a + o.k));
+          blocks.push.apply(blocks, body);
+        }
+      });
+      if (err) return;
+      if (blocks.length) {
+        try { var r = applyLineEdits(lines, blocks.join('\n')); lines = r.lines; count += r.count; }
+        catch (e) { err = base(f.path) + ': ' + e.message; return; }
+      }
+      var mod = lines.join('\n');
+      if (mod === f.content) return;
+      var sv = fileName, h;
+      fileName = base(f.path);
+      try { h = verifySyntaxHealth(f.content, mod); } finally { fileName = sv; }
+      if (!h.ok) { err = base(f.path) + ': ' + h.reason; return; }
+      res[f.path] = mod;
+    });
+    if (err) return failE1(err, hdrs);
+    var paths = Object.keys(res);
+    if (!paths.length) { toast('ℹ️ E1: edits produced no change', 'warn'); return true; }
+    if (paths.indexOf(ghFilePath) !== -1) pushState();
+    window.workspaceFiles = window.workspaceFiles || {};
+    paths.forEach(function (p) {
+      window.workspaceFiles[p] = window.workspaceFiles[p] || {};
+      window.workspaceFiles[p].content = res[p];
+      window.workspaceFiles[p].modified = true;
+      if (p === ghFilePath) { sourceContent = res[p]; render(sourceContent, false); }
+    });
+    E1.fail = null; E1.sel.clear(); E1.files = [];
+    if (E1.ui) closeUI();
+    updateStatusBar();
+    toast('✓ E1: ' + count + ' edit(s) in ' + paths.length + ' file(s). Tap Push to commit', 'ok', 4500);
+    addLog('ok', 'E1 applied ' + count + ' edit(s) in ' + paths.length + ' file(s): ' + paths.join(', '));
+    return true;
+  }
+
+  /* ---------- hooks ---------- */
+  var origDoPaste = doPaste;
+  doPaste = function (raw) {
+    var t = String(raw || '');
+    if (/^\s*@(?:\d+\.)?\d+\s+[=+~-]\d/m.test(t)) { apply(t); return; }
+    if (/^\s*\?\s*\d[\d.,\s]*$/.test(t.trim())) { more(t); return; }
+    return origDoPaste.apply(this, arguments);
+  };
+  copyMultiProjectIndexPayload = function () { return openUI(); };
+  copyChunkIndexPayload = function () { return openUI(); };
+
+  async function fromClip() {
+    var t = '';
+    try {
+      if (window.AndroidClipboard && typeof window.AndroidClipboard.read === 'function') t = window.AndroidClipboard.read();
+      else if (navigator.clipboard && navigator.clipboard.readText) t = await navigator.clipboard.readText();
+    } catch (e) {}
+    if (/^\s*\?\s*\d/.test(t || '')) more(t); else openUI();
+  }
+  function repair() {
+    var f = E1.fail;
+    var p = 'E1 fail: ' + f.msg + '\n' + (f.hdrs.length ? 'Your edits were: ' + f.hdrs.join(' ; ').slice(0, 600) + '\n' : '') + 'Resend ONLY the corrected edits (same protocol).';
+    cmCopy(p, '🛠 E1 repair prompt copied (~' + Math.round(p.length / 3.5) + ' tokens)');
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('#chunkMapBtn,#multiProjectIndexBtn,#chunkPickBtn,#multiProjectChunksBtn,#repairBtn');
+    if (!b) return;
+    if (b.id === 'repairBtn') {
+      if (!E1.fail) return;
+      e.stopImmediatePropagation(); e.preventDefault(); repair(); return;
+    }
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (b.id === 'chunkMapBtn' || b.id === 'multiProjectIndexBtn') openUI(); else fromClip();
+  }, true);
+  addLog('info', 'E1 line-edit protocol loaded.');
+})();
 </script>
 </body>
 </html>
